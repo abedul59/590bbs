@@ -35,6 +35,7 @@
         </select>
         
         <button @click="createNewNote" class="text-xs bg-white border border-indigo-200 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100 shadow-sm font-bold transition">➕</button>
+        <button @click="renameNote" class="text-xs bg-white border border-indigo-200 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100 shadow-sm font-bold transition">✏️ 改名</button>
         <button @click="deleteNote" class="text-xs bg-white border border-red-200 text-red-600 px-2 py-1 rounded hover:bg-red-50 shadow-sm font-bold transition">🗑️</button>
 
         <div class="flex-1"></div>
@@ -56,6 +57,11 @@
           @mousedown.prevent @click="exec('italic')" 
           :class="[activeStates.italic ? 'bg-gray-300 shadow-inner' : 'bg-white', 'p-1.5 rounded italic w-8 font-serif text-black border border-gray-200 shadow-sm']" 
           title="斜體">I</button>
+
+        <span class="text-gray-300 mx-1">|</span>
+
+        <button @mousedown.prevent @click="insertNumberedColumns(10)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" title="左欄 1–5，右欄 6–10">雙欄 1–10</button>
+        <button @mousedown.prevent @click="insertNumberedColumns(20)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" title="左欄 1–10，右欄 11–20">雙欄 1–20</button>
 
         <span class="text-gray-300 mx-1">|</span>
 
@@ -89,7 +95,7 @@
         
         <div class="flex-1"></div>
         
-        <button @click="saveContent" :disabled="isSaving" class="bg-green-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-green-700 disabled:opacity-50 transition shadow-sm flex items-center gap-1">
+        <button @click="saveContent()" :disabled="isSaving" class="bg-green-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-green-700 disabled:opacity-50 transition shadow-sm flex items-center gap-1">
           <span v-if="isSaving" class="animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full"></span>
           {{ isSaving ? '儲存同步' : '💾 儲存' }}
         </button>
@@ -130,6 +136,8 @@ const lastUpdated = ref('--')
 
 const notesList = ref([])
 const currentNoteId = ref(null)
+const displayedNoteId = ref(null)
+const hasUnsavedChanges = ref(false)
 
 const activeStates = ref({
   bold: false,
@@ -152,6 +160,17 @@ const exec = (command, value = null) => {
   editorRef.value.focus()
   document.execCommand(command, false, value)
   checkFormatting()
+  hasUnsavedChanges.value = true
+}
+
+const insertNumberedColumns = (count) => {
+  if (!editorRef.value) return
+  const half = count / 2
+  const cell = number => `<td style="width:50%;vertical-align:top;border:1px solid #d1d5db;padding:6px 10px"><strong>${number}.</strong>&nbsp;</td>`
+  const rows = Array.from({ length: half }, (_, index) => `<tr>${cell(index + 1)}${cell(index + half + 1)}</tr>`).join('')
+  editorRef.value.focus()
+  document.execCommand('insertHTML', false, `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><tbody>${rows}</tbody></table><p><br></p>`)
+  hasUnsavedChanges.value = true
 }
 
 // 🌟 行距處理邏輯
@@ -167,10 +186,12 @@ const applyLineHeight = (value) => {
     // 尋找最近的區塊元素 (如 div, p) 或直接套用在編輯器容器上
     const block = container.closest('div, p') || editorRef.value
     block.style.lineHeight = value
+    hasUnsavedChanges.value = true
   }
 }
 
-const toggleTrigger = () => {
+const toggleTrigger = async () => {
+  if (isOpen.value && isVerified.value && hasUnsavedChanges.value && !(await saveContent(displayedNoteId.value))) return
   isOpen.value = !isOpen.value
   if (!isOpen.value) {
     isVerified.value = false
@@ -211,6 +232,10 @@ const loadNotes = async () => {
 }
 
 const switchNote = async () => {
+  if (hasUnsavedChanges.value && displayedNoteId.value && !(await saveContent(displayedNoteId.value))) {
+    currentNoteId.value = displayedNoteId.value
+    return
+  }
   await renderCurrentNote()
 }
 
@@ -221,21 +246,26 @@ const renderCurrentNote = async () => {
     await nextTick()
     if (editorRef.value) {
       editorRef.value.innerHTML = currentNote.content || ''
+      displayedNoteId.value = currentNote.id
+      hasUnsavedChanges.value = false
       checkFormatting()
     }
   }
 }
 
 const createNewNote = async (isAutoInit = false, autoTitle = '') => {
+  if (hasUnsavedChanges.value && !(await saveContent(displayedNoteId.value))) return
   let title = autoTitle
   if (!isAutoInit) {
     title = prompt('請輸入新紀錄名稱：', '新紀錄')
     if (!title) return
   }
 
-  const { data } = await supabase.from('system_scratchpad').insert([
+  const { data, error } = await supabase.from('system_scratchpad').insert([
     { title: title, content: '' }
   ]).select()
+
+  if (error) return alert(`新增失敗：${error.message}`)
 
   if (data && data[0]) {
     currentNoteId.value = data[0].id
@@ -243,33 +273,49 @@ const createNewNote = async (isAutoInit = false, autoTitle = '') => {
   }
 }
 
+const renameNote = async () => {
+  const note = notesList.value.find(n => n.id === currentNoteId.value)
+  if (!note) return
+  const title = prompt('修改紀錄名稱：', note.title)?.trim()
+  if (!title || title === note.title) return
+  const { error } = await supabase.from('system_scratchpad').update({ title, updated_at: new Date().toISOString() }).eq('id', note.id)
+  if (error) return alert(`改名失敗：${error.message}`)
+  note.title = title
+}
+
 const deleteNote = async () => {
   if (notesList.value.length <= 1) return alert('需保留至少一份紀錄。')
   if (confirm('確定刪除？')) {
-    await supabase.from('system_scratchpad').delete().eq('id', currentNoteId.value)
+    const { error } = await supabase.from('system_scratchpad').delete().eq('id', currentNoteId.value)
+    if (error) return alert(`刪除失敗：${error.message}`)
     currentNoteId.value = null
     await loadNotes()
   }
 }
 
-const saveContent = async () => {
-  if (!currentNoteId.value) return
+const saveContent = async (noteId = currentNoteId.value) => {
+  if (!noteId) return false
   isSaving.value = true
   const html = editorRef.value?.innerHTML || ''
   const { error } = await supabase.from('system_scratchpad').update({ 
     content: html,
     updated_at: new Date().toISOString()
-  }).eq('id', currentNoteId.value)
+  }).eq('id', noteId)
   
   if (!error) {
     lastUpdated.value = new Date().toLocaleString()
-    const noteIndex = notesList.value.findIndex(n => n.id === currentNoteId.value)
+    const noteIndex = notesList.value.findIndex(n => n.id === noteId)
     if (noteIndex !== -1) notesList.value[noteIndex].content = html
+    hasUnsavedChanges.value = false
+  } else {
+    alert(`儲存失敗：${error.message}`)
   }
   isSaving.value = false
+  return !error
 }
 
 const onInput = () => {
+  hasUnsavedChanges.value = true
   checkFormatting()
 }
 </script>

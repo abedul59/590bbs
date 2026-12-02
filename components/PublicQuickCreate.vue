@@ -149,9 +149,10 @@ const addBulletin = async () => {
         body: { title: newPost.title }
       })
       presentationUrl = presentation.editUrl
+      if (!presentationUrl) throw new Error('Google 簡報建立後沒有回傳編輯網址。')
     } catch (error) {
       saving.value = false
-      errorMessage.value = error?.data?.message || error?.data?.statusMessage || error?.statusMessage || 'Google 簡報建立失敗。'
+      errorMessage.value = error?.data?.message || error?.data?.statusMessage || error?.statusMessage || error?.message || 'Google 簡報建立失敗。'
       return
     }
   }

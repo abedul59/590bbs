@@ -55,6 +55,12 @@ export const createEditableGooglePresentation = async (
     presentationId = String(presentation.presentationId || '')
     if (!presentationId) throw new Error('Google Slides response did not contain presentationId')
 
+    await $fetch(`https://slides.googleapis.com/v1/presentations/${encodeURIComponent(presentationId)}:batchUpdate`, {
+      method: 'POST',
+      headers,
+      body: { requests: [{ createSlide: { slideLayoutReference: { predefinedLayout: 'BLANK' } } }] }
+    })
+
     await $fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(presentationId)}/permissions`, {
       method: 'POST',
       headers,

@@ -16,6 +16,7 @@ test('announcement creation can create a publicly editable Google presentation',
   assert.match(endpoint, /assertAdminPassword/)
   assert.match(endpoint, /createEditableGooglePresentation/)
   assert.match(helper, /slides\.googleapis\.com\/v1\/presentations/)
+  assert.match(helper, /createSlide: \{ slideLayoutReference: \{ predefinedLayout: 'BLANK' \} \}/)
   assert.match(helper, /drive\/v3\/files\/.*permissions/)
   assert.match(helper, /type: 'anyone'/)
   assert.match(helper, /role: 'writer'/)

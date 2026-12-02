@@ -119,6 +119,9 @@
           </div>
 
           <button @click="addPost" :disabled="savingPost" :class="[themeObj.bg, themeObj.hover, 'text-white px-6 py-2 rounded font-medium transition duration-300 shadow-sm w-full md:w-auto disabled:opacity-60']">{{ savingPost ? '建立簡報並發布中…' : '發布內容' }}</button>
+          <p v-if="createdPresentationUrl" class="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-900">
+            Google 簡報已建立：<a :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="font-bold underline">開啟並編輯簡報 ↗</a>
+          </p>
         </div>
       </div>
 
@@ -324,6 +327,7 @@ const newPost = ref(getEmptyPost())
 const editingPost = ref(null)
 const createGoogleSlides = ref(true)
 const savingPost = ref(false)
+const createdPresentationUrl = ref('')
 
 const loadCats = async () => { 
   const { data } = await supabase.from('post_categories').select('*').order('id', { ascending: true })
@@ -361,6 +365,7 @@ const addPost = async () => {
   if (!newPost.value.title || (!createGoogleSlides.value && !newPost.value.url)) return alert('標題必填；若不建立 Google 簡報，主要網址也必填！')
   if (!newPost.value.category) return alert('請選擇前台分類！')
   savingPost.value = true
+  createdPresentationUrl.value = ''
   const publishedCategory = newPost.value.category
   let presentationUrl = ''
   try {
@@ -371,6 +376,8 @@ const addPost = async () => {
         body: { title: newPost.value.title }
       })
       presentationUrl = presentation.editUrl
+      if (!presentationUrl) throw new Error('Google 簡報建立後沒有回傳編輯網址。')
+      createdPresentationUrl.value = presentationUrl
     }
     const payload = { ...newPost.value, url: presentationUrl || newPost.value.url }
     const { error } = await supabase.from('bulletins').insert([payload])
@@ -378,9 +385,8 @@ const addPost = async () => {
   } catch (error) {
     savingPost.value = false
     const message = error?.data?.message || error?.data?.statusMessage || error?.statusMessage || error?.message || '未知錯誤'
-    if (presentationUrl) window.open(presentationUrl, '_blank', 'noopener,noreferrer')
     return alert(presentationUrl
-      ? `簡報已建立但公告發布失敗，已另開簡報避免網址遺失：${message}`
+      ? `簡報已建立但公告發布失敗。請使用下方連結保存網址：${message}`
       : `發布失敗：${message}`)
   }
   savingPost.value = false
