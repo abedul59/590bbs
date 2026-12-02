@@ -31,6 +31,8 @@ GOOGLE_REFRESH_TOKEN
 
 refresh token 所屬帳號會成為簡報擁有者。若使用 Google Workspace，管理員必須允許透過連結對外提供編輯權限；否則 Google Drive 會拒絕建立 `anyone / writer` 權限，系統也不會發布該公告。
 
+若建立時出現 Google OAuth `invalid_grant`，請使用原本的 OAuth 用戶端重新授權，取得包含上述兩個 scope 的 refresh token，更新 Vercel Production 的 `GOOGLE_REFRESH_TOKEN`，再重新部署。若 OAuth 同意畫面仍處於 **Testing**，Google 可能在七天後讓 refresh token 失效；供長期使用的外部應用應將同意畫面設為 **In production**。若錯誤是 `invalid_client`，請先核對 Vercel 中的 client ID 與 client secret 是否來自同一個 Google OAuth 用戶端。請勿將任何憑證貼進公開日誌或 GitHub。
+
 ## SHJHS 輔導紀錄整合
 
 後台的「SHJHS 輔導紀錄」分頁整合自 `abedul59/tlogs-shjhs`，包含文字紀錄、月曆查詢、編輯刪除、SHJHS Telegram 錄音保全，以及完整 JSON 備份匯入／匯出。
