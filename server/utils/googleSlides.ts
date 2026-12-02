@@ -27,10 +27,19 @@ const getAccessToken = async (event: Parameters<typeof useRuntimeConfig>[0]) => 
     if (!response.access_token) throw new Error('Google token response did not contain access_token')
     return response.access_token
   } catch (error) {
-    console.error('Google OAuth token refresh failed', error)
+    const oauthError = (error as { data?: { error?: unknown }; status?: number })?.data?.error
+    const code = typeof oauthError === 'string' ? oauthError : ''
+    console.error('Google OAuth token refresh failed', { code: code || 'unknown', status: (error as { status?: number })?.status })
+    const message = code === 'invalid_grant'
+      ? 'Google 授權已失效或遭撤銷（invalid_grant）。請用原本的 OAuth 用戶端重新取得 refresh token，更新 Vercel 的 GOOGLE_REFRESH_TOKEN 後重新部署。'
+      : code === 'invalid_client'
+        ? 'Google OAuth 用戶端驗證失敗（invalid_client）。請檢查 Vercel 的 GOOGLE_CLIENT_ID 與 GOOGLE_CLIENT_SECRET 是否屬於同一個用戶端。'
+        : code === 'unauthorized_client'
+          ? 'Google OAuth 用戶端未獲授權（unauthorized_client）。請檢查 Google Cloud 的 OAuth 同意畫面與用戶端設定。'
+          : '無法取得 Google 授權。請在 Vercel Functions 日誌查看 Google OAuth 錯誤代碼，並檢查 OAuth 憑證設定。'
     throw createError({
       statusCode: 502,
-      message: '無法取得 Google 授權，請檢查 OAuth refresh token 是否仍有效。'
+      message
     })
   }
 }
