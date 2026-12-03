@@ -95,7 +95,7 @@
 
         <div v-if="editingPost?.id !== item.id" class="mt-5 flex flex-wrap gap-2">
           <a :href="item.url" target="_blank" :class="[themeObj.bg, themeObj.hover, 'text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors']">
-            前往主連結 🚀
+            {{ getPresentationLink(item.links) ? '開啟站內簡報 ▶' : '前往主連結 🚀' }}
           </a>
           <a 
             v-for="(link, index) in getVisibleBulletinLinks(item)"
@@ -165,6 +165,7 @@ import { ref, computed, nextTick, onMounted } from 'vue'
 import { themeConfig } from '@/utils/theme'
 import { getTodayPassword } from '@/utils/auth'
 import { getVisibleBulletinLinks, isBulletinHidden } from '@/utils/bulletinVisibility'
+import { getPresentationLink, keepPresentationLink } from '@/utils/localPresentation'
 
 const supabase = useSupabaseClient()
 const dayjs = useDayjs()
@@ -225,7 +226,7 @@ const submitTeacherPassword = async () => {
 
 const beginEdit = (post) => {
   requestTeacherAuthorization(() => {
-    editingPost.value = JSON.parse(JSON.stringify({ ...post, links: post.links || [] }))
+    editingPost.value = JSON.parse(JSON.stringify({ ...post, links: getVisibleBulletinLinks(post) }))
   })
 }
 
@@ -236,7 +237,9 @@ const savePost = async () => {
   }
   savingPost.value = true
   const { id, title, description, url, category, is_important, is_pinned, links } = editingPost.value
-  const payload = { title, description, url, category, is_important, is_pinned, links }
+  const { data: latest, error: readError } = await supabase.from('bulletins').select('links').eq('id', id).single()
+  if (readError) { savingPost.value = false; window.alert(`讀取簡報資料失敗：${readError.message}`); return }
+  const payload = { title, description, url, category, is_important, is_pinned, links: keepPresentationLink(latest.links, links) }
   const { error } = await supabase.from('bulletins').update(payload).eq('id', id)
   savingPost.value = false
   if (error) {
@@ -257,6 +260,11 @@ const removePost = async (post) => {
       return
     }
     bulletins.value = (bulletins.value || []).filter(item => item.id !== post.id)
+    const presentation = getPresentationLink(post.links)
+    if (presentation) {
+      try { await $fetch(`/api/slides/${presentation.url}`, { method: 'DELETE', headers: { 'x-admin-password': teacherSessionPassword.value } }) }
+      catch { window.alert('公告已刪除，但簡報檔案未能清理。') }
+    }
     if (editingPost.value?.id === post.id) editingPost.value = null
   })
 }

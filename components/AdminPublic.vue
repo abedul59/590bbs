@@ -97,13 +97,13 @@
           </div>
           
           <div>
-            <label class="block text-sm text-gray-600 mb-1">主要網址（不建立 Google 簡報時必填）</label>
-            <input v-model="newPost.url" type="url" :disabled="createGoogleSlides" :placeholder="createGoogleSlides ? '發布後自動填入 Google 簡報網址' : 'https://...'" :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none disabled:bg-gray-100 disabled:text-gray-400', themeObj.ring]">
+            <label class="block text-sm text-gray-600 mb-1">主要網址（不建立站內簡報時必填）</label>
+            <input v-model="newPost.url" type="url" :disabled="createLocalSlides" :placeholder="createLocalSlides ? '發布後自動填入站內簡報網址' : 'https://...'" :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none disabled:bg-gray-100 disabled:text-gray-400', themeObj.ring]">
           </div>
 
           <label class="flex cursor-pointer gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-            <input v-model="createGoogleSlides" type="checkbox" class="mt-0.5 h-4 w-4">
-            <span><strong>自動建立空白 Google 簡報</strong><br><span class="font-normal">簡報會設成「知道連結的任何人都可以編輯」，並自動作為公告的主要網址。</span></span>
+            <input v-model="createLocalSlides" type="checkbox" class="mt-0.5 h-4 w-4">
+            <span><strong>建立站內簡報</strong><br><span class="font-normal">投影片與圖片存在本站資料庫；公告主連結會開啟簡報。</span></span>
           </label>
 
           <div class="bg-white p-3 rounded border border-gray-200">
@@ -118,9 +118,9 @@
             </div>
           </div>
 
-          <button @click="addPost" :disabled="savingPost" :class="[themeObj.bg, themeObj.hover, 'text-white px-6 py-2 rounded font-medium transition duration-300 shadow-sm w-full md:w-auto disabled:opacity-60']">{{ savingPost ? '建立簡報並發布中…' : '發布內容' }}</button>
+          <button @click="addPost" :disabled="savingPost" :class="[themeObj.bg, themeObj.hover, 'text-white px-6 py-2 rounded font-medium transition duration-300 shadow-sm w-full md:w-auto disabled:opacity-60']">{{ savingPost ? '發布中…' : '發布內容' }}</button>
           <p v-if="createdPresentationUrl" class="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-900">
-            Google 簡報已建立：<a :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="font-bold underline">開啟並編輯簡報 ↗</a>
+            站內簡報已建立：<a :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="font-bold underline">開啟簡報 ↗</a>
           </p>
         </div>
       </div>
@@ -193,6 +193,7 @@
             </div>
           </div>
           <div class="flex gap-2 self-end md:self-auto mt-2 md:mt-0">
+            <a v-if="getPresentationLink(item.links)" :href="`/slides/${getPresentationLink(item.links).url}`" target="_blank" rel="noopener noreferrer" class="rounded border border-indigo-200 bg-indigo-50 px-3 py-1 text-sm font-medium text-indigo-700">開啟簡報</a>
             <button @click="togglePostVisibility(item)" class="text-sm px-3 py-1 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-200 transition-colors font-medium">{{ isBulletinHidden(item) ? '👁️ 恢復顯示' : '🙈 隱藏' }}</button>
             <button @click="startEdit(item)" :class="['text-sm px-3 py-1 rounded border transition-colors font-medium', themeObj.text, themeObj.bg.replace('bg-', 'border-'), themeObj.bg.replace('bg-', 'hover:bg-').replace('600', '50')]">編輯</button>
             <button @click="deletePost(item.id)" class="text-red-500 hover:bg-red-500 hover:text-white text-sm px-3 py-1 rounded border border-transparent hover:border-red-600 transition-colors font-medium">刪除</button>
@@ -209,6 +210,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { themeConfig } from '@/utils/theme'
 import { getVisibleBulletinLinks, isBulletinHidden, setBulletinHidden } from '@/utils/bulletinVisibility'
+import { getPresentationLink, keepPresentationLink, newPresentationLink } from '@/utils/localPresentation'
 
 const props = defineProps({
   adminPassword: { type: String, default: '' }
@@ -325,7 +327,7 @@ const postSort = ref('newest')
 const getEmptyPost = () => ({ title: '', description: '', url: '', category: '', is_important: false, is_pinned: false, links: [] })
 const newPost = ref(getEmptyPost()) 
 const editingPost = ref(null)
-const createGoogleSlides = ref(true)
+const createLocalSlides = ref(true)
 const savingPost = ref(false)
 const createdPresentationUrl = ref('')
 
@@ -362,35 +364,36 @@ const filteredSortedPosts = computed(() => {
 })
 
 const addPost = async () => {
-  if (!newPost.value.title || (!createGoogleSlides.value && !newPost.value.url)) return alert('標題必填；若不建立 Google 簡報，主要網址也必填！')
+  if (!newPost.value.title || (!createLocalSlides.value && !newPost.value.url)) return alert('標題必填；若不建立站內簡報，主要網址也必填！')
   if (!newPost.value.category) return alert('請選擇前台分類！')
   savingPost.value = true
   createdPresentationUrl.value = ''
   const publishedCategory = newPost.value.category
+  let presentationId = ''
   let presentationUrl = ''
   try {
-    if (createGoogleSlides.value) {
-      const presentation = await $fetch('/api/google-slides/create', {
-        method: 'POST',
-        headers: { 'x-admin-password': props.adminPassword },
-        body: { title: newPost.value.title }
-      })
+    if (createLocalSlides.value) {
+      const presentation = await $fetch('/api/slides', { method: 'POST', headers: { 'x-admin-password': props.adminPassword }, body: { title: newPost.value.title } })
+      presentationId = presentation.id
       presentationUrl = presentation.editUrl
-      if (!presentationUrl) throw new Error('Google 簡報建立後沒有回傳編輯網址。')
-      createdPresentationUrl.value = presentationUrl
     }
-    const payload = { ...newPost.value, url: presentationUrl || newPost.value.url }
+    const payload = { ...newPost.value, url: presentationUrl || newPost.value.url, links: [...newPost.value.links, ...(presentationId ? [newPresentationLink(presentationId)] : [])] }
     const { error } = await supabase.from('bulletins').insert([payload])
     if (error) throw error
   } catch (error) {
     savingPost.value = false
+    let cleanupFailed = false
+    if (presentationId) {
+      try { await $fetch(`/api/slides/${presentationId}`, { method: 'DELETE', headers: { 'x-admin-password': props.adminPassword } }) }
+      catch { cleanupFailed = true }
+    }
+    createdPresentationUrl.value = cleanupFailed ? presentationUrl : ''
     const message = error?.data?.message || error?.data?.statusMessage || error?.statusMessage || error?.message || '未知錯誤'
-    return alert(presentationUrl
-      ? `簡報已建立但公告發布失敗。請使用下方連結保存網址：${message}`
-      : `發布失敗：${message}`)
+    return alert(`發布失敗：${message}${cleanupFailed ? '；簡報清理失敗，請保存下方連結。' : ''}`)
   }
   savingPost.value = false
-  alert(presentationUrl ? '公告與可共同編輯的 Google 簡報已建立！' : '發布成功！')
+  createdPresentationUrl.value = presentationUrl
+  alert(presentationUrl ? '公告與站內簡報已建立！' : '發布成功！')
   activePublicTab.value = publishedCategory
   newPost.value = getEmptyPost()
   newPost.value.category = publishedCategory
@@ -399,7 +402,14 @@ const addPost = async () => {
 
 const deletePost = async (id) => { 
   if (confirm('確定刪除？')) { 
-    await supabase.from('bulletins').delete().eq('id', id)
+    const post = posts.value.find(item => item.id === id)
+    const { error } = await supabase.from('bulletins').delete().eq('id', id)
+    if (error) return alert(`刪除公告失敗：${error.message}`)
+    const presentation = getPresentationLink(post?.links)
+    if (presentation) {
+      try { await $fetch(`/api/slides/${presentation.url}`, { method: 'DELETE', headers: { 'x-admin-password': props.adminPassword } }) }
+      catch { alert('公告已刪除，但簡報檔案未能清理。') }
+    }
     loadPosts() 
   } 
 }
@@ -415,8 +425,11 @@ const cancelEdit = () => { editingPost.value = null }
 const saveEdit = async () => {
   if (!editingPost.value.title || !editingPost.value.url) return alert('標題與網址必填！')
   const { id, title, description, url, category, is_important, is_pinned, links, _was_hidden } = editingPost.value
-  const storedLinks = setBulletinHidden({ links }, Boolean(_was_hidden))
-  await supabase.from('bulletins').update({ title, description, url, category, is_important, is_pinned, links: storedLinks }).eq('id', id)
+  const { data: latest, error: readError } = await supabase.from('bulletins').select('links').eq('id', id).single()
+  if (readError) return alert(`讀取簡報資料失敗：${readError.message}`)
+  const storedLinks = setBulletinHidden({ links: keepPresentationLink(latest.links, links) }, Boolean(_was_hidden))
+  const { error } = await supabase.from('bulletins').update({ title, description, url, category, is_important, is_pinned, links: storedLinks }).eq('id', id)
+  if (error) return alert(`更新失敗：${error.message}`)
   alert('更新成功！')
   activePublicTab.value = category
   editingPost.value = null 
@@ -431,7 +444,9 @@ const removeLinkFromObj = (obj, index) => { obj.links.splice(index, 1) }
 
 const togglePostVisibility = async (post) => {
   const hidden = !isBulletinHidden(post)
-  const links = setBulletinHidden(post, hidden)
+  const { data: latest, error: readError } = await supabase.from('bulletins').select('links').eq('id', post.id).single()
+  if (readError) return alert(`讀取公告失敗：${readError.message}`)
+  const links = setBulletinHidden({ links: latest.links }, hidden)
   const { error } = await supabase.from('bulletins').update({ links }).eq('id', post.id)
   if (error) return alert(`更新顯示狀態失敗：${error.message}`)
   post.links = links
