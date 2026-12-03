@@ -17,11 +17,11 @@
 
       <p v-if="errorMessage" class="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">
         {{ errorMessage }}
-        <a v-if="createdPresentationUrl" :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="ml-1 underline">開啟已建立的簡報 ↗</a>
+        <a v-if="createdPresentationUrl" :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="ml-1 underline">開啟簡報 ↗</a>
       </p>
       <p v-if="successMessage" class="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-bold text-green-700">
         {{ successMessage }}
-        <a v-if="createdPresentationUrl" :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="ml-1 underline">立即編輯簡報 ↗</a>
+        <a v-if="createdPresentationUrl" :href="createdPresentationUrl" target="_blank" rel="noopener noreferrer" class="ml-1 underline">開啟簡報 ↗</a>
       </p>
 
       <form v-if="activeTab === 'bulletin'" class="space-y-4" @submit.prevent="addBulletin">
@@ -50,13 +50,13 @@
         </label>
 
         <label class="block text-sm font-bold text-gray-700">
-          主要網址（不建立 Google 簡報時必填）
-          <input v-model.trim="newPost.url" type="url" :required="!createGoogleSlides" :disabled="createGoogleSlides" class="mt-1 w-full rounded-lg border border-gray-300 p-2.5 font-normal outline-none focus:ring-2 disabled:bg-gray-100 disabled:text-gray-400" :class="themeObj.ring" :placeholder="createGoogleSlides ? '發布後自動填入 Google 簡報網址' : 'https://...'">
+          主要網址（不建立站內簡報時必填）
+          <input v-model.trim="newPost.url" type="url" :required="!createLocalSlides" :disabled="createLocalSlides" class="mt-1 w-full rounded-lg border border-gray-300 p-2.5 font-normal outline-none focus:ring-2 disabled:bg-gray-100 disabled:text-gray-400" :class="themeObj.ring" :placeholder="createLocalSlides ? '發布後自動填入站內簡報網址' : 'https://...'">
         </label>
 
         <label class="flex cursor-pointer gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          <input v-model="createGoogleSlides" type="checkbox" class="mt-0.5 h-4 w-4">
-          <span><strong>自動建立空白 Google 簡報</strong><br><span class="font-normal">發布時建立簡報，並設為「知道連結的任何人都可以編輯」。簡報網址會成為公告的主要網址。</span></span>
+          <input v-model="createLocalSlides" type="checkbox" class="mt-0.5 h-4 w-4">
+          <span><strong>建立站內簡報</strong><br><span class="font-normal">投影片與圖片存在本站資料庫；公告主連結會開啟簡報。</span></span>
         </label>
 
         <div class="rounded-xl border border-gray-200 bg-gray-50 p-3">
@@ -102,6 +102,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { themeConfig } from '@/utils/theme'
+import { newPresentationLink } from '@/utils/localPresentation'
 
 const props = defineProps({
   categories: { type: Array, default: () => [] },
@@ -117,7 +118,7 @@ const saving = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
 const createdPresentationUrl = ref('')
-const createGoogleSlides = ref(true)
+const createLocalSlides = ref(true)
 
 const emptyPost = () => ({ title: '', description: '', url: '', category: props.categories[0]?.name || '', is_important: false, is_pinned: false, links: [] })
 const newPost = reactive(emptyPost())
@@ -135,46 +136,42 @@ const resetMessages = () => {
 
 const addBulletin = async () => {
   resetMessages()
-  if (!newPost.category || !newPost.title || (!createGoogleSlides.value && !newPost.url)) {
-    errorMessage.value = '分類、標題為必填；若不建立 Google 簡報，主要網址也必填。'
+  if (!newPost.category || !newPost.title || (!createLocalSlides.value && !newPost.url)) {
+    errorMessage.value = '分類、標題為必填；若不建立站內簡報，主要網址也必填。'
     return
   }
   saving.value = true
+  let presentationId = ''
   let presentationUrl = ''
-  if (createGoogleSlides.value) {
-    try {
-      const presentation = await $fetch('/api/google-slides/create', {
-        method: 'POST',
-        headers: { 'x-admin-password': props.adminPassword },
-        body: { title: newPost.title }
-      })
+  try {
+    if (createLocalSlides.value) {
+      const presentation = await $fetch('/api/slides', { method: 'POST', headers: { 'x-admin-password': props.adminPassword }, body: { title: newPost.title } })
+      presentationId = presentation.id
       presentationUrl = presentation.editUrl
-      if (!presentationUrl) throw new Error('Google 簡報建立後沒有回傳編輯網址。')
-    } catch (error) {
-      saving.value = false
-      errorMessage.value = error?.data?.message || error?.data?.statusMessage || error?.statusMessage || error?.message || 'Google 簡報建立失敗。'
-      return
     }
-  }
-  const payload = {
-    ...newPost,
-    url: presentationUrl || newPost.url,
-    links: newPost.links.filter(link => link.name || link.url)
-  }
-  const { data, error } = await supabase.from('bulletins').insert([payload]).select().single()
-  saving.value = false
-  if (error) {
-    errorMessage.value = presentationUrl
-      ? `簡報已建立，但公告發布失敗：${error.message}。請先開啟簡報保存網址。`
-      : `發布失敗：${error.message}`
+    const payload = {
+      ...newPost,
+      url: presentationUrl || newPost.url,
+      links: [...newPost.links.filter(link => link.name || link.url), ...(presentationId ? [newPresentationLink(presentationId)] : [])]
+    }
+    const { data, error } = await supabase.from('bulletins').insert([payload]).select().single()
+    if (error) throw error
+    emit('post-created', data)
+    const category = newPost.category
+    Object.assign(newPost, emptyPost(), { category })
     createdPresentationUrl.value = presentationUrl
-    return
+    successMessage.value = presentationUrl ? '公告與站內簡報已建立，投影片保存在資料庫中。' : '公告已發布並顯示於首頁。'
+  } catch (error) {
+    let cleanupFailed = false
+    if (presentationId) {
+      try { await $fetch(`/api/slides/${presentationId}`, { method: 'DELETE', headers: { 'x-admin-password': props.adminPassword } }) }
+      catch { cleanupFailed = true }
+    }
+    errorMessage.value = `發布失敗：${error?.data?.message || error?.message || '未知錯誤'}${cleanupFailed ? '；請開啟下方簡報連結，避免內容遺失。' : ''}`
+    createdPresentationUrl.value = cleanupFailed ? presentationUrl : ''
+  } finally {
+    saving.value = false
   }
-  emit('post-created', data)
-  const category = newPost.category
-  Object.assign(newPost, emptyPost(), { category })
-  createdPresentationUrl.value = presentationUrl
-  successMessage.value = presentationUrl ? '公告與空白 Google 簡報已建立。' : '公告已發布並顯示於首頁。'
 }
 
 const addTodo = async () => {

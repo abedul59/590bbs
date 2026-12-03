@@ -10,28 +10,13 @@ cron-job.org 應每小時呼叫 `https://590bbs.vercel.app/api/cron-render`。�
 
 前台公告的「隱藏」狀態保存在既有 `links` JSON 欄位的內部標記中，因此不需新增資料表欄位。後台仍會顯示隱藏公告並可恢復，首頁與一般相關網址按鈕則會排除該內部標記。
 
-## 公告自動建立 Google 簡報
+## 公告站內簡報
 
-首頁快速新增與後台公告管理都可以在發布公告時，自動建立空白 Google 簡報。建立完成後，系統會將權限設為「知道連結的任何人可編輯」，並把簡報編輯網址存成公告的主要網址。
+首頁快速新增與後台公告管理可在發布公告時建立站內簡報。公告主連結開啟 `/slides/<簡報 ID>`；投影片與上傳的小型圖片存進 Supabase `local_presentations` 資料表，公告只保存簡報識別連結，避免首頁下載所有圖片。刪除公告時，網站會清理對應簡報；原本已建立的 Google 簡報仍可透過原公告網址開啟。
 
-先在 Google Cloud 專案啟用 **Google Slides API** 與 **Google Drive API**，建立 OAuth 2.0 用戶端，並以同一個 Google 帳號取得包含下列 scope 的長期 refresh token：
+首次啟用請在 Supabase SQL Editor 執行 `supabase/migrations/202612030001_create_local_presentations.sql`。此資料表只允許公開讀取；建立、儲存、刪除由站內 API 驗證管理員密碼後，使用伺服器專用的 Supabase key 執行。在 Vercel Production 設定 `SUPABASE_SECRET_KEY`（Supabase 專案的 Secret Key），重新部署後即可使用；請勿將此 key 放進 `NUXT_PUBLIC_*` 變數或前端程式。
 
-```text
-https://www.googleapis.com/auth/presentations
-https://www.googleapis.com/auth/drive.file
-```
-
-接著在 Vercel Production、Preview 與 Development 環境設定以下三個 server-only 變數後重新部署：
-
-```text
-GOOGLE_CLIENT_ID
-GOOGLE_CLIENT_SECRET
-GOOGLE_REFRESH_TOKEN
-```
-
-refresh token 所屬帳號會成為簡報擁有者。若使用 Google Workspace，管理員必須允許透過連結對外提供編輯權限；否則 Google Drive 會拒絕建立 `anyone / writer` 權限，系統也不會發布該公告。
-
-若建立時出現 Google OAuth `invalid_grant`，請使用原本的 OAuth 用戶端重新授權，取得包含上述兩個 scope 的 refresh token，更新 Vercel Production 的 `GOOGLE_REFRESH_TOKEN`，再重新部署。若 OAuth 同意畫面仍處於 **Testing**，Google 可能在七天後讓 refresh token 失效；供長期使用的外部應用應將同意畫面設為 **In production**。若錯誤是 `invalid_client`，請先核對 Vercel 中的 client ID 與 client secret 是否來自同一個 Google OAuth 用戶端。請勿將任何憑證貼進公開日誌或 GitHub。
+觀看者可播放簡報。編輯者使用網站管理員密碼進入編輯模式，可新增、複製、排序與刪除投影片，加入文字或 PNG／JPEG／WebP 圖片、拖曳位置及調整樣式；修改會自動存回資料庫。單張圖片限制 1 MB，整份簡報資料限制 2.5 MB，以免超過資料庫及 API 的請求大小限制。
 
 ## SHJHS 輔導紀錄整合
 
