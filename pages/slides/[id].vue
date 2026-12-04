@@ -28,6 +28,7 @@
         <button type="button" class="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white" @click="unlockEditor">確認</button>
       </div>
       <div v-if="exportError" class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">{{ exportError }}</div>
+      <div v-if="imageError" class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">{{ imageError }}</div>
       <div v-if="showGoogleHelp" class="rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-950">
         <div class="flex items-start justify-between gap-3"><h2 class="font-bold">在 Google 簡報中編輯</h2><button type="button" aria-label="關閉說明" @click="showGoogleHelp = false">✕</button></div>
         <p class="mt-2">先下載可編輯的 PPTX，再上傳到 Google 雲端硬碟，使用 Google 簡報開啟。若需原生 Google 簡報格式，可在 Google 簡報內選「檔案 → 另存為 Google 簡報」。</p>
@@ -54,7 +55,9 @@
             <button type="button" class="rounded-lg border px-3 py-2" :disabled="activeIndex === slides.length - 1" @click="moveSlide(1)">下移</button>
             <button type="button" class="rounded-lg border px-3 py-2 text-red-600" :disabled="slides.length === 1" @click="deleteSlide">刪除</button>
             <span class="mx-1 border-l"></span>
-            <button type="button" class="rounded-lg border px-3 py-2" @click="addText">＋ 文字</button>
+            <button type="button" class="rounded-lg border px-3 py-2" @click="addText()">＋ 文字</button>
+            <button type="button" class="rounded-lg border px-3 py-2" title="將目前文字行設為項目符號清單" @mousedown.prevent @click="applyList('bullet')">• 項目符號</button>
+            <button type="button" class="rounded-lg border px-3 py-2" title="將目前文字行設為編號清單" @mousedown.prevent @click="applyList('number')">1. 編號清單</button>
             <button type="button" class="rounded-lg border px-3 py-2" @click="imageInput?.click()">＋ 圖片</button>
             <select v-model="newShape" class="rounded-lg border px-2 py-2" aria-label="圖形種類"><option value="rectangle">矩形</option><option value="ellipse">橢圓</option><option value="triangle">三角形</option><option value="line">直線</option></select>
             <button type="button" class="rounded-lg border px-3 py-2" @click="addShape">＋ 圖形</button>
@@ -65,7 +68,7 @@
           </div>
           <div ref="canvas" class="slide-canvas relative aspect-video w-full overflow-hidden rounded-xl border bg-white shadow-lg" :style="slideStyle(currentSlide)" @click.self="selectedId = null">
             <div v-for="element in currentSlide?.elements || []" :key="element.id" class="absolute" :class="editing && selectedId === element.id ? 'outline outline-2 outline-indigo-500' : ''" :style="elementStyle(element)" @pointerdown.stop="beginDrag($event, element)">
-              <textarea v-if="editing && element.type === 'text'" :value="element.text" :data-element-id="element.id" class="slide-textarea block h-full w-full whitespace-pre-wrap break-words" :style="textStyle(element)" :aria-label="`投影片文字：${element.text || '空白'}`" placeholder="點此輸入文字" maxlength="5000" spellcheck="false" @focus="selectedId = element.id" @pointerdown.stop @input="updateInlineText(element, $event)"></textarea>
+              <textarea v-if="editing && element.type === 'text'" :value="element.text" :data-element-id="element.id" class="slide-textarea block h-full w-full whitespace-pre-wrap break-words" :style="textStyle(element)" :aria-label="`投影片文字：${element.text || '空白'}`" placeholder="點此輸入文字" maxlength="5000" spellcheck="false" @focus="selectedId = element.id; lastTextInput = $event.target" @pointerdown.stop @keydown="onTextKeydown(element, $event)" @input="updateInlineText(element, $event)"></textarea>
               <span v-else-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words overflow-hidden" :style="textStyle(element)">{{ element.text }}</span>
               <img v-else-if="element.type === 'image'" :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
               <span v-else class="block h-full w-full" :style="shapeStyle(element)"></span>
@@ -73,7 +76,7 @@
               <span v-if="editing && selectedId === element.id" class="resize-handle" aria-label="拖曳調整大小" @pointerdown.stop="beginResize($event, element)"></span>
             </div>
           </div>
-          <p class="text-center text-xs text-gray-500">{{ activeIndex + 1 }} / {{ slides.length }} · {{ editing ? '直接點文字框輸入；拖曳文字框左上角圖示可移動' : '按「編輯簡報」可修改內容' }}</p>
+          <p class="text-center text-xs text-gray-500">{{ activeIndex + 1 }} / {{ slides.length }} · {{ editing ? '直接輸入文字或貼上圖片；按 Enter 接續清單，拖曳文字框左上角可移動' : '按「編輯簡報」可修改內容' }}</p>
           <label v-if="editing" class="block rounded-xl border bg-white p-3 text-sm font-medium text-gray-700">講者備註
             <textarea v-model="currentSlide.notes" rows="3" maxlength="5000" class="mt-2 w-full rounded-lg border p-2 font-normal" placeholder="播放時只有編輯者在此查看；不會顯示在投影片上" @input="markDirty" />
           </label>
@@ -103,7 +106,7 @@
             <hr>
             <h3 class="font-bold">{{ selectedElement.type === 'text' ? '文字' : selectedElement.type === 'shape' ? '圖形' : '圖片' }}設定</h3>
             <label v-if="selectedElement.type === 'text'" class="block text-sm">內容
-              <textarea v-model="selectedElement.text" rows="5" class="mt-1 w-full rounded-lg border p-2" @input="markDirty" />
+              <textarea v-model="selectedElement.text" :data-element-id="selectedElement.id" rows="5" class="mt-1 w-full rounded-lg border p-2" @focus="lastTextInput = $event.target" @keydown="onTextKeydown(selectedElement, $event)" @input="markDirty" />
             </label>
             <div v-if="selectedElement.type === 'text'" class="grid grid-cols-2 gap-2 text-sm">
               <label>字級<input v-model.number="selectedElement.fontSize" type="number" min="12" max="80" class="mt-1 w-full rounded border p-1" @input="markDirty"></label>
@@ -150,6 +153,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getTodayPassword } from '@/utils/auth'
 import { newSlide } from '@/utils/localPresentation'
 import { getTheme, getThemeStyle, layoutOptions, themes, transitions } from '@/utils/presentationDesign'
+import { applyListToText, continueListOnEnter } from '@/utils/presentationLists'
 
 const route = useRoute()
 const id = String(route.params.id || '')
@@ -176,6 +180,8 @@ const showExportMenu = ref(false)
 const showGoogleHelp = ref(false)
 const exporting = ref('')
 const exportError = ref('')
+const imageError = ref('')
+const lastTextInput = ref(null)
 const newShape = ref('rectangle')
 const applyAllThemes = ref(false)
 const themeCategory = ref('professional')
@@ -298,20 +304,51 @@ const moveSlide = (direction) => {
   activeIndex.value = target
   markDirty()
 }
-const addText = () => {
-  const element = { id: crypto.randomUUID(), type: 'text', x: 10, y: 10, w: 80, h: 25, text: '點此輸入文字', fontSize: 32, color: getTheme(currentSlide.value.themeId).foreground, bold: false, italic: false, underline: false, fontFamily: 'sans-serif', align: 'left' }
+const addText = (initialText = '點此輸入文字', selectAll = true) => {
+  const element = { id: crypto.randomUUID(), type: 'text', x: 10, y: 10, w: 80, h: 25, text: initialText, fontSize: 32, color: getTheme(currentSlide.value.themeId).foreground, bold: false, italic: false, underline: false, fontFamily: 'sans-serif', align: 'left' }
   currentSlide.value.elements.push(element)
   selectedId.value = element.id
   markDirty()
   nextTick(() => {
     const input = canvas.value?.querySelector(`textarea[data-element-id="${element.id}"]`)
     input?.focus()
-    input?.select()
+    if (selectAll) input?.select()
+    else input?.setSelectionRange(input.value.length, input.value.length)
   })
 }
 const updateInlineText = (element, event) => {
   element.text = event.target.value
   markDirty()
+}
+const applyList = kind => {
+  const activeInput = document.activeElement?.dataset?.elementId ? document.activeElement : null
+  const targetId = activeInput?.dataset.elementId || selectedId.value
+  const element = currentSlide.value.elements.find(item => item.id === targetId && item.type === 'text')
+  if (!element) {
+    addText(kind === 'bullet' ? '• ' : '1. ', false)
+    return
+  }
+  selectedId.value = element.id
+  const input = activeInput?.dataset.elementId === element.id
+    ? activeInput
+    : lastTextInput.value?.dataset?.elementId === element.id
+      ? lastTextInput.value
+    : canvas.value?.querySelector(`textarea[data-element-id="${element.id}"]`)
+  const start = input?.selectionStart ?? 0
+  const end = input?.selectionEnd ?? start
+  const result = applyListToText(element.text || '', start, end, kind)
+  element.text = result.text
+  markDirty()
+  nextTick(() => { input?.focus(); input?.setSelectionRange(result.caret, result.caret) })
+}
+const onTextKeydown = (element, event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 || event.target.selectionStart !== event.target.selectionEnd) return
+  const result = continueListOnEnter(element.text || '', event.target.selectionStart)
+  if (!result) return
+  event.preventDefault()
+  element.text = result.text
+  markDirty()
+  nextTick(() => event.target.setSelectionRange(result.caret, result.caret))
 }
 const addShape = () => {
   const element = { id: crypto.randomUUID(), type: 'shape', shape: newShape.value, x: 25, y: 25, w: 40, h: newShape.value === 'line' ? 5 : 40, fill: getTheme(currentSlide.value.themeId).accent, rotation: 0 }
@@ -349,16 +386,68 @@ const applyLayout = layout => {
   selectedId.value = null
   markDirty()
 }
-const addImage = async (event) => {
+const readImage = file => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(reader.result)
+  reader.onerror = () => reject(new Error('圖片讀取失敗，請重試。'))
+  reader.readAsDataURL(file)
+})
+const compressImage = async file => {
+  if (file.size <= 1_000_000) return readImage(file)
+  const url = URL.createObjectURL(file)
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const item = new Image()
+      item.onload = () => resolve(item)
+      item.onerror = () => reject(new Error('圖片無法解碼，請使用 PNG、JPEG 或 WebP。'))
+      item.src = url
+    })
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('瀏覽器無法壓縮圖片。')
+    for (const maxSide of [1600, 1280, 960, 720]) {
+      const scale = Math.min(1, maxSide / Math.max(image.width, image.height))
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      for (const quality of [0.85, 0.7, 0.55]) {
+        const src = canvas.toDataURL('image/webp', quality)
+        if (src.length <= 1_400_000) return src
+      }
+    }
+    throw new Error('圖片壓縮後仍超過 1 MB，請裁切圖片後再貼上。')
+  } finally { URL.revokeObjectURL(url) }
+}
+const addImageFile = async file => {
+  imageError.value = ''
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { imageError.value = '請貼上 PNG、JPEG 或 WebP 圖片。'; return }
+  const targetSlide = currentSlide.value
+  if (targetSlide.elements.length >= 40) { imageError.value = '每張投影片最多 40 個元素。'; return }
+  try {
+    const src = await compressImage(file)
+    if (new TextEncoder().encode(JSON.stringify(slides.value)).byteLength + src.length + 300 > 2_500_000) {
+      imageError.value = '簡報總容量會超過 2.5 MB，請先移除部分圖片。'
+      return
+    }
+    const element = { id: crypto.randomUUID(), type: 'image', x: 20, y: 20, w: 60, h: 60, src }
+    targetSlide.elements.push(element)
+    if (targetSlide === currentSlide.value) selectedId.value = element.id
+    markDirty()
+  } catch (error) { imageError.value = error?.message || '圖片貼上失敗。' }
+}
+const addImage = async event => {
   const file = event.target.files?.[0]
   event.target.value = ''
+  if (file) await addImageFile(file)
+}
+const onPaste = event => {
+  if (!editing.value || presenting.value) return
+  const file = [...(event.clipboardData?.items || [])].find(item => item.type.startsWith('image/'))?.getAsFile()
+    || [...(event.clipboardData?.files || [])].find(item => item.type.startsWith('image/'))
   if (!file) return
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1_000_000) return alert('請選擇 1 MB 以下的 PNG、JPEG 或 WebP 圖片。')
-  const src = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file) })
-  const element = { id: crypto.randomUUID(), type: 'image', x: 20, y: 20, w: 60, h: 60, src }
-  currentSlide.value.elements.push(element)
-  selectedId.value = element.id
-  markDirty()
+  event.preventDefault()
+  void addImageFile(file)
 }
 const deleteElement = () => { currentSlide.value.elements = currentSlide.value.elements.filter(element => element.id !== selectedId.value); selectedId.value = null; markDirty() }
 const duplicateElement = () => {
@@ -415,8 +504,8 @@ const onKeydown = event => {
   if ((event.key === 'Delete' || event.key === 'Backspace') && selectedElement.value) { event.preventDefault(); deleteElement() }
 }
 const warnUnsaved = event => { if (dirty.value || saving.value) { event.preventDefault(); event.returnValue = '' } }
-onMounted(() => { window.addEventListener('keydown', onKeydown); window.addEventListener('beforeunload', warnUnsaved) })
-onBeforeUnmount(() => { clearTimeout(saveTimer); window.removeEventListener('keydown', onKeydown); window.removeEventListener('beforeunload', warnUnsaved) })
+onMounted(() => { window.addEventListener('keydown', onKeydown); window.addEventListener('paste', onPaste); window.addEventListener('beforeunload', warnUnsaved) })
+onBeforeUnmount(() => { clearTimeout(saveTimer); window.removeEventListener('keydown', onKeydown); window.removeEventListener('paste', onPaste); window.removeEventListener('beforeunload', warnUnsaved) })
 onBeforeRouteLeave(() => {
   if (dirty.value || saving.value) return window.confirm('簡報仍在儲存中，確定要離開嗎？')
 })
