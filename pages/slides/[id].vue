@@ -6,6 +6,15 @@
         <NuxtLink to="/" class="rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-100">← 返回公告</NuxtLink>
         <h1 class="min-w-0 flex-1 truncate text-lg font-bold text-gray-900">{{ title }}</h1>
         <span v-if="editing" class="text-xs" :class="saveError ? 'text-red-600' : 'text-gray-500'">{{ saveError || saveLabel }}</span>
+        <div class="relative">
+          <button type="button" class="rounded-lg border px-3 py-2 text-sm font-bold text-gray-700 disabled:opacity-50" :disabled="!!exporting" @click="showExportMenu = !showExportMenu">{{ exporting || '匯出 ▾' }}</button>
+          <div v-if="showExportMenu" class="absolute right-0 z-30 mt-1 w-52 rounded-xl border bg-white p-1 shadow-xl">
+            <button type="button" class="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100" @click="exportPresentation('pdf')">下載 PDF</button>
+            <button type="button" class="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100" @click="exportPresentation('pptx')">下載 PowerPoint (.pptx)</button>
+            <button type="button" class="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100" @click="showExportMenu = false; showGoogleHelp = true">匯入 Google 簡報…</button>
+            <p class="border-t px-3 py-2 text-[11px] leading-relaxed text-gray-500">本站播放轉場不包含在匯出檔中。</p>
+          </div>
+        </div>
         <button v-if="!editing" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold text-gray-700" @click="showPassword = true">編輯簡報</button>
         <button v-else type="button" class="rounded-lg border px-3 py-2 text-sm font-bold text-gray-700" @click="saveSlides">儲存</button>
         <button type="button" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white" @click="startPresenting">▶ 播放</button>
@@ -17,6 +26,12 @@
         </label>
         <p v-if="passwordError" class="mt-2 text-sm text-red-600">{{ passwordError }}</p>
         <button type="button" class="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white" @click="unlockEditor">確認</button>
+      </div>
+      <div v-if="exportError" class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">{{ exportError }}</div>
+      <div v-if="showGoogleHelp" class="rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-950">
+        <div class="flex items-start justify-between gap-3"><h2 class="font-bold">在 Google 簡報中編輯</h2><button type="button" aria-label="關閉說明" @click="showGoogleHelp = false">✕</button></div>
+        <p class="mt-2">先下載可編輯的 PPTX，再上傳到 Google 雲端硬碟，使用 Google 簡報開啟。若需原生 Google 簡報格式，可在 Google 簡報內選「檔案 → 另存為 Google 簡報」。</p>
+        <button type="button" class="mt-3 rounded-lg bg-indigo-600 px-3 py-2 font-bold text-white disabled:opacity-50" :disabled="!!exporting" @click="downloadForGoogle">下載 PPTX 並開啟雲端硬碟 ↗</button>
       </div>
 
       <div class="grid gap-4 lg:grid-cols-[190px_minmax(0,1fr)_240px]">
@@ -72,8 +87,9 @@
           </label>
           <div>
             <div class="mb-2 flex items-center justify-between"><h3 class="text-sm font-bold">佈景主題（{{ themes.length }} 種）</h3><label v-if="editing" class="text-xs"><input v-model="applyAllThemes" type="checkbox"> 套用全部</label></div>
-            <div class="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-1">
-              <button v-for="theme in themes" :key="theme.id" type="button" class="rounded-lg border p-1 text-left text-[11px]" :class="currentSlide.themeId === theme.id ? 'border-indigo-500 ring-1 ring-indigo-500' : 'border-gray-200'" :disabled="!editing" :aria-label="`套用${theme.name}佈景`" @click="applyTheme(theme)">
+            <div class="mb-2 grid grid-cols-2 rounded-lg bg-gray-100 p-1 text-xs font-bold"><button type="button" class="rounded-md px-2 py-1.5" :class="themeCategory === 'professional' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600'" @click="themeCategory = 'professional'">專業設計 50</button><button type="button" class="rounded-md px-2 py-1.5" :class="themeCategory === 'classic' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600'" @click="themeCategory = 'classic'">經典主題 50</button></div>
+            <div class="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto pr-1">
+              <button v-for="theme in visibleThemes" :key="theme.id" type="button" class="rounded-lg border p-1 text-left text-[11px]" :class="currentSlide.themeId === theme.id ? 'border-indigo-500 ring-1 ring-indigo-500' : 'border-gray-200'" :disabled="!editing" :aria-label="`套用${theme.name}佈景`" @click="applyTheme(theme)">
                 <span class="mb-1 block aspect-video rounded border" :style="themePreviewStyle(theme)"><span class="ml-2 mt-2 inline-block h-1 w-1/2 rounded" :style="{ backgroundColor: theme.foreground }"></span><span class="ml-2 mt-1 block h-1 w-2/3 rounded" :style="{ backgroundColor: theme.accent }"></span></span>{{ theme.name }}
               </button>
             </div>
@@ -154,12 +170,41 @@ const saving = ref(false)
 const dirty = ref(false)
 const saveError = ref('')
 const saveLabel = ref('已儲存於資料庫')
+const showExportMenu = ref(false)
+const showGoogleHelp = ref(false)
+const exporting = ref('')
+const exportError = ref('')
 const newShape = ref('rectangle')
 const applyAllThemes = ref(false)
+const themeCategory = ref('professional')
+const visibleThemes = computed(() => themeCategory.value === 'professional' ? themes.slice(50) : themes.slice(0, 50))
 const playbackSequence = ref(0)
 const history = ref([JSON.stringify(slides.value)])
 const historyIndex = ref(0)
 let saveTimer
+
+const exportPresentation = async format => {
+  showExportMenu.value = false
+  if (exporting.value) return
+  exportError.value = ''
+  exporting.value = '準備匯出…'
+  try {
+    const { exportPdf, exportPptx } = await import('@/utils/presentationExport')
+    const deck = JSON.parse(JSON.stringify(slides.value))
+    const onProgress = done => { exporting.value = `匯出中 ${done}/${deck.length}` }
+    if (format === 'pdf') await exportPdf(title.value, deck, onProgress)
+    else await exportPptx(title.value, deck, onProgress)
+  } catch (error) {
+    exportError.value = error?.message || '匯出失敗，請重試。'
+  } finally {
+    exporting.value = ''
+  }
+}
+
+const downloadForGoogle = async () => {
+  window.open('https://drive.google.com/drive/my-drive', '_blank', 'noopener,noreferrer')
+  await exportPresentation('pptx')
+}
 
 const markDirty = (record = true) => {
   if (record) {

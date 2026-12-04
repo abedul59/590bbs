@@ -18,6 +18,8 @@ cron-job.org 應每小時呼叫 `https://590bbs.vercel.app/api/cron-render`。�
 
 觀看者可播放簡報。編輯者使用網站管理員密碼進入編輯模式，可新增、複製、排序與刪除投影片，加入文字或 PNG／JPEG／WebP 圖片、拖曳位置及調整樣式；修改會自動存回資料庫。單張圖片限制 1 MB，整份簡報資料限制 2.5 MB，以免超過資料庫及 API 的請求大小限制。
 
+編輯器提供 100 種佈景主題（經典與專業設計各 50 種）和 20 種播放轉場。觀看者與編輯者都能從簡報頁的「匯出」選單下載 PDF 或可編輯的 PPTX。播放轉場僅在本站生效，不會寫入匯出檔。需要 Google 簡報時，可下載 PPTX 並上傳至 Google 雲端硬碟，以 Google 簡報開啟，再另存為原生 Google 簡報；此流程由使用者在自己的 Google 帳號操作，網站不需保管 Google OAuth 憑證。
+
 ## SHJHS 輔導紀錄整合
 
 後台的「SHJHS 輔導紀錄」分頁整合自 `abedul59/tlogs-shjhs`，包含文字紀錄、月曆查詢、編輯刪除、SHJHS Telegram 錄音保全，以及完整 JSON 備份匯入／匯出。
