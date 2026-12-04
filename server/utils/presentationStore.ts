@@ -1,5 +1,6 @@
 import { serverSupabaseClient, serverSupabaseServiceRole } from '#supabase/server'
 import { PRESENTATION_MARKER, type Slide } from '../../utils/localPresentation'
+import { themes, transitions } from '../../utils/presentationDesign'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const COLOR = /^#[0-9a-f]{6}$/i
@@ -47,8 +48,11 @@ export const normalizeSlides = (value: unknown): Slide[] => {
     return {
       id: requirePresentationId(slide.id),
       background: COLOR.test(slide.background) ? slide.background : '#ffffff',
+      themeId: themes.some(theme => theme.id === slide.themeId) ? slide.themeId : 'classic-plain',
+      transition: transitions.some(([key]) => key === slide.transition) ? slide.transition : 'none',
+      notes: String(slide.notes || '').slice(0, 5000),
       elements: slide.elements.map((element: Record<string, unknown>) => {
-        if (!element || (element.type !== 'text' && element.type !== 'image')) {
+        if (!element || !['text', 'image', 'shape'].includes(String(element.type))) {
           throw createError({ statusCode: 400, message: '投影片元素格式不正確。' })
         }
         const common = {
@@ -65,6 +69,15 @@ export const normalizeSlides = (value: unknown): Slide[] => {
           }
           return { ...common, type: 'image' as const, src: element.src }
         }
+        if (element.type === 'shape') {
+          return {
+            ...common,
+            type: 'shape' as const,
+            shape: ['rectangle', 'ellipse', 'triangle', 'line'].includes(String(element.shape)) ? element.shape : 'rectangle',
+            fill: typeof element.fill === 'string' && COLOR.test(element.fill) ? element.fill : '#2563eb',
+            rotation: bounded(element.rotation, -180, 180, 0)
+          }
+        }
         return {
           ...common,
           type: 'text' as const,
@@ -72,7 +85,10 @@ export const normalizeSlides = (value: unknown): Slide[] => {
           fontSize: bounded(element.fontSize, 12, 80, 32),
           color: typeof element.color === 'string' && COLOR.test(element.color) ? element.color : '#1f2937',
           bold: element.bold === true,
-          align: element.align === 'center' || element.align === 'right' ? element.align : 'left'
+          align: element.align === 'center' || element.align === 'right' ? element.align : 'left',
+          italic: element.italic === true,
+          underline: element.underline === true,
+          fontFamily: ['sans-serif', 'serif', 'monospace'].includes(String(element.fontFamily)) ? element.fontFamily : 'sans-serif'
         }
       })
     }

@@ -2,7 +2,7 @@ export const PRESENTATION_MARKER = '__590bbs_presentation__'
 
 export type SlideElement = {
   id: string
-  type: 'text' | 'image'
+  type: 'text' | 'image' | 'shape'
   x: number
   y: number
   w: number
@@ -13,15 +13,24 @@ export type SlideElement = {
   color?: string
   bold?: boolean
   align?: 'left' | 'center' | 'right'
+  italic?: boolean
+  underline?: boolean
+  fontFamily?: string
+  shape?: 'rectangle' | 'ellipse' | 'triangle' | 'line'
+  fill?: string
+  rotation?: number
 }
 
-export type Slide = { id: string; background: string; elements: SlideElement[] }
+export type Slide = { id: string; background: string; elements: SlideElement[]; themeId?: string; transition?: string; notes?: string }
 export type PresentationLink = { name: string; url: string }
 
 export const newSlide = (): Slide => ({
   id: crypto.randomUUID(),
   background: '#ffffff',
-  elements: []
+  elements: [],
+  themeId: 'classic-plain',
+  transition: 'none',
+  notes: ''
 })
 
 export const newPresentationLink = (id: string): PresentationLink => ({

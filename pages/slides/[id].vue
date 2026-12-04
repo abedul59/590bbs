@@ -21,9 +21,10 @@
 
       <div class="grid gap-4 lg:grid-cols-[190px_minmax(0,1fr)_240px]">
         <aside class="max-h-[75vh] space-y-2 overflow-y-auto rounded-xl border bg-white p-3">
+          <h2 class="px-1 text-xs font-bold uppercase tracking-wide text-gray-500">投影片</h2>
           <button v-for="(slide, index) in slides" :key="slide.id" type="button" class="w-full rounded-lg border p-2 text-left" :class="activeIndex === index ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'" @click="activeIndex = index; selectedId = null">
             <span class="mb-1 block text-xs font-bold text-gray-500">{{ index + 1 }}</span>
-            <span class="block aspect-video overflow-hidden rounded border text-[8px]" :style="{ background: slide.background }">
+            <span class="block aspect-video overflow-hidden rounded border text-[8px]" :style="slideStyle(slide)">
               <span v-for="element in slide.elements.filter(e => e.type === 'text').slice(0, 2)" :key="element.id" class="block truncate px-1" :style="{ color: element.color }">{{ element.text || '文字' }}</span>
               <span v-if="slide.elements.some(e => e.type === 'image')" class="block px-1">▧ 圖片</span>
             </span>
@@ -40,19 +41,43 @@
             <span class="mx-1 border-l"></span>
             <button type="button" class="rounded-lg border px-3 py-2" @click="addText">＋ 文字</button>
             <button type="button" class="rounded-lg border px-3 py-2" @click="imageInput?.click()">＋ 圖片</button>
+            <select v-model="newShape" class="rounded-lg border px-2 py-2" aria-label="圖形種類"><option value="rectangle">矩形</option><option value="ellipse">橢圓</option><option value="triangle">三角形</option><option value="line">直線</option></select>
+            <button type="button" class="rounded-lg border px-3 py-2" @click="addShape">＋ 圖形</button>
+            <span class="mx-1 border-l"></span>
+            <button type="button" class="rounded-lg border px-3 py-2" :disabled="historyIndex === 0" @click="undo">↶ 復原</button>
+            <button type="button" class="rounded-lg border px-3 py-2" :disabled="historyIndex >= history.length - 1" @click="redo">↷ 重做</button>
             <input ref="imageInput" type="file" class="hidden" accept="image/png,image/jpeg,image/webp" @change="addImage">
           </div>
-          <div ref="canvas" class="slide-canvas relative aspect-video w-full overflow-hidden rounded-xl border bg-white shadow-lg" :style="{ background: currentSlide?.background }" @click.self="selectedId = null">
-            <div v-for="element in currentSlide?.elements || []" :key="element.id" class="absolute overflow-hidden" :class="editing && selectedId === element.id ? 'outline outline-2 outline-indigo-500' : ''" :style="elementStyle(element)" @pointerdown.stop="beginDrag($event, element)">
-              <span v-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words" :style="{ color: element.color, fontSize: `${element.fontSize / 9.6}cqw`, fontWeight: element.bold ? '700' : '400', textAlign: element.align }">{{ element.text || (editing ? '選取後在右側輸入文字' : '') }}</span>
-              <img v-else :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
+          <div ref="canvas" class="slide-canvas relative aspect-video w-full overflow-hidden rounded-xl border bg-white shadow-lg" :style="slideStyle(currentSlide)" @click.self="selectedId = null">
+            <div v-for="element in currentSlide?.elements || []" :key="element.id" class="absolute" :class="editing && selectedId === element.id ? 'outline outline-2 outline-indigo-500' : ''" :style="elementStyle(element)" @pointerdown.stop="beginDrag($event, element)">
+              <span v-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words overflow-hidden" :style="textStyle(element)">{{ element.text || (editing ? '選取後在右側輸入文字' : '') }}</span>
+              <img v-else-if="element.type === 'image'" :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
+              <span v-else class="block h-full w-full" :style="shapeStyle(element)"></span>
+              <span v-if="editing && selectedId === element.id" class="resize-handle" aria-label="拖曳調整大小" @pointerdown.stop="beginResize($event, element)"></span>
             </div>
           </div>
           <p class="text-center text-xs text-gray-500">{{ activeIndex + 1 }} / {{ slides.length }} · {{ editing ? '點選並拖曳元素；在右側調整內容與尺寸' : '按「編輯簡報」可修改內容' }}</p>
+          <label v-if="editing" class="block rounded-xl border bg-white p-3 text-sm font-medium text-gray-700">講者備註
+            <textarea v-model="currentSlide.notes" rows="3" maxlength="5000" class="mt-2 w-full rounded-lg border p-2 font-normal" placeholder="播放時只有編輯者在此查看；不會顯示在投影片上" @input="markDirty" />
+          </label>
         </section>
 
-        <aside class="space-y-4 rounded-xl border bg-white p-4" :class="editing ? '' : 'opacity-70'">
+        <aside class="max-h-[75vh] space-y-4 overflow-y-auto rounded-xl border bg-white p-4" :class="editing ? '' : 'opacity-70'">
           <h2 class="font-bold text-gray-800">投影片設定</h2>
+          <label class="block text-sm">版型
+            <select class="mt-1 w-full rounded-lg border p-2" :disabled="!editing" @change="applyLayout($event.target.value); $event.target.value = ''"><option value="">選擇版型…</option><option v-for="layout in layoutOptions" :key="layout.id" :value="layout.id">{{ layout.name }}</option></select>
+          </label>
+          <label class="block text-sm">轉場效果（{{ transitions.length }} 種）
+            <select v-model="currentSlide.transition" class="mt-1 w-full rounded-lg border p-2" :disabled="!editing" @change="markDirty"><option v-for="[key, name] in transitions" :key="key" :value="key">{{ name }}</option></select>
+          </label>
+          <div>
+            <div class="mb-2 flex items-center justify-between"><h3 class="text-sm font-bold">佈景主題（{{ themes.length }} 種）</h3><label v-if="editing" class="text-xs"><input v-model="applyAllThemes" type="checkbox"> 套用全部</label></div>
+            <div class="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-1">
+              <button v-for="theme in themes" :key="theme.id" type="button" class="rounded-lg border p-1 text-left text-[11px]" :class="currentSlide.themeId === theme.id ? 'border-indigo-500 ring-1 ring-indigo-500' : 'border-gray-200'" :disabled="!editing" :aria-label="`套用${theme.name}佈景`" @click="applyTheme(theme)">
+                <span class="mb-1 block aspect-video rounded border" :style="themePreviewStyle(theme)"><span class="ml-2 mt-2 inline-block h-1 w-1/2 rounded" :style="{ backgroundColor: theme.foreground }"></span><span class="ml-2 mt-1 block h-1 w-2/3 rounded" :style="{ backgroundColor: theme.accent }"></span></span>{{ theme.name }}
+              </button>
+            </div>
+          </div>
           <label class="block text-sm">背景顏色
             <input v-model="currentSlide.background" type="color" class="mt-1 block h-9 w-full" :disabled="!editing" @input="markDirty">
           </label>
@@ -66,30 +91,36 @@
               <label>字級<input v-model.number="selectedElement.fontSize" type="number" min="12" max="80" class="mt-1 w-full rounded border p-1" @input="markDirty"></label>
               <label>顏色<input v-model="selectedElement.color" type="color" class="mt-1 h-8 w-full" @input="markDirty"></label>
               <label class="flex items-center gap-2"><input v-model="selectedElement.bold" type="checkbox" @change="markDirty">粗體</label>
+              <label class="flex items-center gap-2"><input v-model="selectedElement.italic" type="checkbox" @change="markDirty">斜體</label>
+              <label class="flex items-center gap-2"><input v-model="selectedElement.underline" type="checkbox" @change="markDirty">底線</label>
               <select v-model="selectedElement.align" class="rounded border p-1" @change="markDirty"><option value="left">靠左</option><option value="center">置中</option><option value="right">靠右</option></select>
+              <select v-model="selectedElement.fontFamily" class="rounded border p-1" aria-label="字型" @change="markDirty"><option value="sans-serif">無襯線</option><option value="serif">襯線</option><option value="monospace">等寬</option></select>
             </div>
+            <label v-if="selectedElement.type === 'shape'" class="block text-sm">填色<input v-model="selectedElement.fill" type="color" class="mt-1 h-9 w-full" @input="markDirty"></label>
+            <label v-if="selectedElement.type === 'shape'" class="block text-sm">旋轉角度<input v-model.number="selectedElement.rotation" type="number" min="-180" max="180" class="mt-1 w-full rounded border p-1" @input="markDirty"></label>
             <div class="grid grid-cols-2 gap-2 text-xs">
               <label v-for="field in ['x', 'y', 'w', 'h']" :key="field">{{ { x: '左', y: '上', w: '寬', h: '高' }[field] }} %
                 <input v-model.number="selectedElement[field]" type="number" min="0" max="100" class="mt-1 w-full rounded border p-1" @input="markDirty">
               </label>
             </div>
-            <button type="button" class="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-600" @click="deleteElement">刪除元素</button>
+            <div class="flex flex-wrap gap-2 text-sm"><button type="button" class="rounded-lg border px-2 py-1" @click="duplicateElement">複製</button><button type="button" class="rounded-lg border px-2 py-1" @click="moveElement(-1)">下移一層</button><button type="button" class="rounded-lg border px-2 py-1" @click="moveElement(1)">上移一層</button><button type="button" class="rounded-lg border border-red-200 px-2 py-1 text-red-600" @click="deleteElement">刪除</button></div>
           </template>
         </aside>
       </div>
     </div>
 
     <div v-if="presenting && currentSlide" class="fixed inset-0 z-[200] flex flex-col bg-black" role="dialog" aria-modal="true" aria-label="簡報播放">
-      <div class="slide-canvas relative m-auto aspect-video w-full max-w-[min(100vw,177.78vh)] overflow-hidden" :style="{ background: currentSlide.background }">
+      <div :key="`${currentSlide.id}-${playbackSequence}`" class="slide-canvas relative m-auto aspect-video w-full max-w-[min(100vw,177.78vh)] overflow-hidden" :class="`transition-${currentSlide.transition || 'none'}`" :style="slideStyle(currentSlide)">
         <div v-for="element in currentSlide.elements" :key="element.id" class="absolute overflow-hidden" :style="elementStyle(element)">
-          <span v-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words" :style="{ color: element.color, fontSize: `${element.fontSize / 9.6}cqw`, fontWeight: element.bold ? '700' : '400', textAlign: element.align }">{{ element.text }}</span>
-          <img v-else :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
+          <span v-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words" :style="textStyle(element)">{{ element.text }}</span>
+          <img v-else-if="element.type === 'image'" :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
+          <span v-else class="block h-full w-full" :style="shapeStyle(element)"></span>
         </div>
       </div>
       <div class="flex items-center justify-center gap-4 bg-black/80 p-3 text-white">
-        <button type="button" :disabled="activeIndex === 0" @click="activeIndex--">← 上一張</button>
+        <button type="button" :disabled="activeIndex === 0" @click="changeSlide(-1)">← 上一張</button>
         <span>{{ activeIndex + 1 }} / {{ slides.length }}</span>
-        <button type="button" :disabled="activeIndex === slides.length - 1" @click="activeIndex++">下一張 →</button>
+        <button type="button" :disabled="activeIndex === slides.length - 1" @click="changeSlide(1)">下一張 →</button>
         <button type="button" class="ml-6" @click="presenting = false">結束 ✕</button>
       </div>
     </div>
@@ -100,6 +131,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getTodayPassword } from '@/utils/auth'
 import { newSlide } from '@/utils/localPresentation'
+import { getTheme, getThemeStyle, layoutOptions, themes, transitions } from '@/utils/presentationDesign'
 
 const route = useRoute()
 const id = String(route.params.id || '')
@@ -122,15 +154,40 @@ const saving = ref(false)
 const dirty = ref(false)
 const saveError = ref('')
 const saveLabel = ref('已儲存於資料庫')
+const newShape = ref('rectangle')
+const applyAllThemes = ref(false)
+const playbackSequence = ref(0)
+const history = ref([JSON.stringify(slides.value)])
+const historyIndex = ref(0)
 let saveTimer
 
-const markDirty = () => {
+const markDirty = (record = true) => {
+  if (record) {
+    const snapshot = JSON.stringify(slides.value)
+    if (snapshot !== history.value[historyIndex.value]) {
+      history.value = history.value.slice(0, historyIndex.value + 1)
+      history.value.push(snapshot)
+      if (history.value.length > 80) history.value.shift()
+      historyIndex.value = history.value.length - 1
+    }
+  }
   dirty.value = true
   saveError.value = ''
   saveLabel.value = '尚未儲存'
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveSlides, 1200)
 }
+
+const restoreHistory = index => {
+  if (index < 0 || index >= history.value.length) return
+  historyIndex.value = index
+  slides.value = JSON.parse(history.value[index])
+  activeIndex.value = Math.min(activeIndex.value, slides.value.length - 1)
+  selectedId.value = null
+  markDirty(false)
+}
+const undo = () => restoreHistory(historyIndex.value - 1)
+const redo = () => restoreHistory(historyIndex.value + 1)
 
 const saveSlides = async () => {
   if (!editing.value || !dirty.value || saving.value) return
@@ -168,7 +225,14 @@ const unlockEditor = () => {
   if (dirty.value) markDirty()
 }
 
-const addSlide = () => { slides.value.splice(activeIndex.value + 1, 0, newSlide()); activeIndex.value++; selectedId.value = null; markDirty() }
+const addSlide = () => {
+  const slide = newSlide()
+  const theme = getTheme(currentSlide.value?.themeId)
+  slide.themeId = theme.id
+  slide.background = theme.background
+  slide.transition = currentSlide.value?.transition || 'none'
+  slides.value.splice(activeIndex.value + 1, 0, slide); activeIndex.value++; selectedId.value = null; markDirty()
+}
 const duplicateSlide = () => {
   const copy = JSON.parse(JSON.stringify(currentSlide.value))
   copy.id = crypto.randomUUID()
@@ -188,9 +252,45 @@ const moveSlide = (direction) => {
   markDirty()
 }
 const addText = () => {
-  const element = { id: crypto.randomUUID(), type: 'text', x: 10, y: 10, w: 80, h: 25, text: '點此輸入文字', fontSize: 32, color: '#1f2937', bold: false, align: 'left' }
+  const element = { id: crypto.randomUUID(), type: 'text', x: 10, y: 10, w: 80, h: 25, text: '點此輸入文字', fontSize: 32, color: getTheme(currentSlide.value.themeId).foreground, bold: false, italic: false, underline: false, fontFamily: 'sans-serif', align: 'left' }
   currentSlide.value.elements.push(element)
   selectedId.value = element.id
+  markDirty()
+}
+const addShape = () => {
+  const element = { id: crypto.randomUUID(), type: 'shape', shape: newShape.value, x: 25, y: 25, w: 40, h: newShape.value === 'line' ? 5 : 40, fill: getTheme(currentSlide.value.themeId).accent, rotation: 0 }
+  currentSlide.value.elements.push(element)
+  selectedId.value = element.id
+  markDirty()
+}
+const applyTheme = theme => {
+  const targets = applyAllThemes.value ? slides.value : [currentSlide.value]
+  for (const slide of targets) {
+    const oldForeground = getTheme(slide.themeId).foreground
+    slide.themeId = theme.id
+    slide.background = theme.background
+    for (const element of slide.elements) if (element.type === 'text' && (element.color === oldForeground || element.color === '#1f2937')) element.color = theme.foreground
+  }
+  markDirty()
+}
+const themePreviewStyle = theme => ({ ...getThemeStyle(theme.id), color: theme.foreground })
+const slideStyle = slide => ({ ...getThemeStyle(slide?.themeId), backgroundColor: slide?.background || '#ffffff' })
+const applyLayout = layout => {
+  if (!layout) return
+  const theme = getTheme(currentSlide.value.themeId)
+  const makeText = (text, x, y, w, h, fontSize, bold = false, align = 'left') => ({ id: crypto.randomUUID(), type: 'text', text, x, y, w, h, fontSize, bold, align, color: theme.foreground, fontFamily: 'sans-serif' })
+  const layouts = {
+    blank: [],
+    title: [makeText('簡報標題', 10, 27, 80, 20, 52, true, 'center'), makeText('副標題', 15, 54, 70, 12, 26, false, 'center')],
+    'title-body': [makeText('投影片標題', 8, 8, 84, 16, 40, true), makeText('在這裡輸入內容', 9, 32, 82, 55, 26)],
+    'two-columns': [makeText('投影片標題', 8, 8, 84, 16, 40, true), makeText('左欄內容', 8, 32, 39, 54, 25), makeText('右欄內容', 53, 32, 39, 54, 25)],
+    section: [makeText('章節標題', 10, 39, 80, 22, 48, true, 'center')],
+    quote: [makeText('「在這裡輸入引言」', 12, 28, 76, 34, 35, false, 'center'), makeText('— 出處', 25, 70, 50, 10, 22, false, 'right')]
+  }
+  if (!(layout in layouts)) return
+  if (currentSlide.value.elements.length && !window.confirm('套用版型會取代這張投影片的所有元素，確定繼續嗎？')) return
+  currentSlide.value.elements = layouts[layout]
+  selectedId.value = null
   markDirty()
 }
 const addImage = async (event) => {
@@ -205,7 +305,24 @@ const addImage = async (event) => {
   markDirty()
 }
 const deleteElement = () => { currentSlide.value.elements = currentSlide.value.elements.filter(element => element.id !== selectedId.value); selectedId.value = null; markDirty() }
+const duplicateElement = () => {
+  if (!selectedElement.value) return
+  const copy = JSON.parse(JSON.stringify(selectedElement.value))
+  copy.id = crypto.randomUUID(); copy.x = Math.min(copy.x + 4, 95); copy.y = Math.min(copy.y + 4, 90)
+  currentSlide.value.elements.push(copy); selectedId.value = copy.id; markDirty()
+}
+const moveElement = direction => {
+  const elements = currentSlide.value.elements
+  const index = elements.findIndex(element => element.id === selectedId.value)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= elements.length) return
+  const [element] = elements.splice(index, 1)
+  elements.splice(target, 0, element)
+  markDirty()
+}
 const elementStyle = element => ({ left: `${element.x}%`, top: `${element.y}%`, width: `${element.w}%`, height: `${element.h}%`, cursor: editing.value && !presenting.value ? 'move' : 'default' })
+const textStyle = element => ({ color: element.color, fontSize: `${element.fontSize / 9.6}cqw`, fontWeight: element.bold ? '700' : '400', fontStyle: element.italic ? 'italic' : 'normal', textDecoration: element.underline ? 'underline' : 'none', fontFamily: element.fontFamily || 'sans-serif', textAlign: element.align })
+const shapeStyle = element => ({ backgroundColor: element.fill, borderRadius: element.shape === 'ellipse' ? '50%' : '0', clipPath: element.shape === 'triangle' ? 'polygon(50% 0, 100% 100%, 0 100%)' : undefined, height: element.shape === 'line' ? '8%' : '100%', marginTop: element.shape === 'line' ? '45%' : undefined, transform: `rotate(${element.rotation || 0}deg)` })
 const beginDrag = (event, element) => {
   if (!editing.value || presenting.value) return
   selectedId.value = element.id
@@ -219,12 +336,27 @@ const beginDrag = (event, element) => {
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', stop, { once: true })
 }
-const startPresenting = () => { presenting.value = true }
+const beginResize = (event, element) => {
+  if (!editing.value) return
+  event.preventDefault()
+  const rect = canvas.value.getBoundingClientRect()
+  const startX = event.clientX; const startY = event.clientY; const w = element.w; const h = element.h
+  const move = e => { element.w = Math.max(5, Math.min(100 - element.x, w + (e.clientX - startX) / rect.width * 100)); element.h = Math.max(5, Math.min(100 - element.y, h + (e.clientY - startY) / rect.height * 100)) }
+  const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); markDirty() }
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', stop, { once: true })
+}
+const startPresenting = () => { presenting.value = true; playbackSequence.value++ }
+const changeSlide = direction => { const next = activeIndex.value + direction; if (next < 0 || next >= slides.value.length) return; activeIndex.value = next; playbackSequence.value++ }
 const onKeydown = event => {
-  if (!presenting.value) return
-  if (event.key === 'Escape') presenting.value = false
-  if ((event.key === 'ArrowRight' || event.key === ' ') && activeIndex.value < slides.value.length - 1) { event.preventDefault(); activeIndex.value++ }
-  if (event.key === 'ArrowLeft' && activeIndex.value > 0) { event.preventDefault(); activeIndex.value-- }
+  if (presenting.value) {
+    if (event.key === 'Escape') presenting.value = false
+    if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); changeSlide(1) }
+    if (event.key === 'ArrowLeft') { event.preventDefault(); changeSlide(-1) }
+    return
+  }
+  if (!editing.value || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && selectedElement.value) { event.preventDefault(); deleteElement() }
 }
 const warnUnsaved = event => { if (dirty.value || saving.value) { event.preventDefault(); event.returnValue = '' } }
 onMounted(() => { window.addEventListener('keydown', onKeydown); window.addEventListener('beforeunload', warnUnsaved) })
@@ -236,4 +368,44 @@ onBeforeRouteLeave(() => {
 
 <style scoped>
 .slide-canvas { container-type: inline-size; }
+.resize-handle { position: absolute; right: -6px; bottom: -6px; width: 14px; height: 14px; border: 2px solid white; border-radius: 3px; background: #4f46e5; cursor: nwse-resize; z-index: 2; }
+.transition-fade { animation: fade .55s ease both; }
+.transition-fade-out { animation: fadeOutIn .75s ease both; }
+.transition-slide-left { animation: slideLeft .6s ease both; }
+.transition-slide-right { animation: slideRight .6s ease both; }
+.transition-slide-up { animation: slideUp .6s ease both; }
+.transition-slide-down { animation: slideDown .6s ease both; }
+.transition-zoom-in { animation: zoomIn .6s ease both; }
+.transition-zoom-out { animation: zoomOut .6s ease both; }
+.transition-rotate-left { animation: rotateLeft .65s ease both; }
+.transition-rotate-right { animation: rotateRight .65s ease both; }
+.transition-flip-x { animation: flipX .7s ease both; backface-visibility: hidden; }
+.transition-flip-y { animation: flipY .7s ease both; backface-visibility: hidden; }
+.transition-wipe-left { animation: wipeLeft .65s ease both; }
+.transition-wipe-right { animation: wipeRight .65s ease both; }
+.transition-wipe-up { animation: wipeUp .65s ease both; }
+.transition-wipe-down { animation: wipeDown .65s ease both; }
+.transition-iris { animation: iris .7s ease both; }
+.transition-blur { animation: focusIn .7s ease both; }
+.transition-bounce { animation: bounceIn .75s both; }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes fadeOutIn { 0% { opacity: 0; filter: brightness(2) } 65% { opacity: .65 } 100% { opacity: 1; filter: brightness(1) } }
+@keyframes slideLeft { from { opacity: 0; transform: translateX(35%) } to { opacity: 1; transform: none } }
+@keyframes slideRight { from { opacity: 0; transform: translateX(-35%) } to { opacity: 1; transform: none } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(35%) } to { opacity: 1; transform: none } }
+@keyframes slideDown { from { opacity: 0; transform: translateY(-35%) } to { opacity: 1; transform: none } }
+@keyframes zoomIn { from { opacity: 0; transform: scale(.65) } to { opacity: 1; transform: scale(1) } }
+@keyframes zoomOut { from { opacity: 0; transform: scale(1.4) } to { opacity: 1; transform: scale(1) } }
+@keyframes rotateLeft { from { opacity: 0; transform: rotate(12deg) scale(.85) } to { opacity: 1; transform: none } }
+@keyframes rotateRight { from { opacity: 0; transform: rotate(-12deg) scale(.85) } to { opacity: 1; transform: none } }
+@keyframes flipX { from { opacity: 0; transform: perspective(900px) rotateY(85deg) } to { opacity: 1; transform: perspective(900px) rotateY(0) } }
+@keyframes flipY { from { opacity: 0; transform: perspective(900px) rotateX(85deg) } to { opacity: 1; transform: perspective(900px) rotateX(0) } }
+@keyframes wipeLeft { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
+@keyframes wipeRight { from { clip-path: inset(0 0 0 100%) } to { clip-path: inset(0) } }
+@keyframes wipeUp { from { clip-path: inset(100% 0 0 0) } to { clip-path: inset(0) } }
+@keyframes wipeDown { from { clip-path: inset(0 0 100% 0) } to { clip-path: inset(0) } }
+@keyframes iris { from { clip-path: circle(0 at 50% 50%) } to { clip-path: circle(80% at 50% 50%) } }
+@keyframes focusIn { from { opacity: 0; filter: blur(20px) } to { opacity: 1; filter: blur(0) } }
+@keyframes bounceIn { 0% { opacity: 0; transform: scale(.5) } 60% { opacity: 1; transform: scale(1.08) } 80% { transform: scale(.97) } 100% { transform: scale(1) } }
+@media (prefers-reduced-motion: reduce) { [class*="transition-"] { animation: none !important; } }
 </style>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newPresentationLink, newSlide, getPresentationLink, keepPresentationLink, PRESENTATION_MARKER } from '../utils/localPresentation.ts'
 import { getVisibleBulletinLinks, isBulletinHidden, setBulletinHidden } from '../utils/bulletinVisibility.ts'
+import { themes, transitions, getTheme, getThemeStyle } from '../utils/presentationDesign.ts'
 
 test('a new presentation starts with one slide and stays out of visible bulletin links', () => {
   const id = crypto.randomUUID()
@@ -21,4 +22,14 @@ test('editing links or hiding a bulletin preserves its presentation', () => {
   assert.equal(isBulletinHidden({ links: hidden }), true)
   assert.equal(hidden.filter(link => link.name === PRESENTATION_MARKER).length, 1)
   assert.equal(getPresentationLink(setBulletinHidden({ links: hidden }, false))?.url, deck.url)
+})
+
+test('all theme and transition choices have unique stored identifiers', () => {
+  assert.equal(themes.length, 50)
+  assert.equal(new Set(themes.map(theme => theme.id)).size, 50)
+  assert.equal(transitions.length, 20)
+  assert.equal(new Set(transitions.map(([id]) => id)).size, 20)
+  assert.equal(getTheme('forest-band').name, '森林・色帶')
+  assert.match(getThemeStyle('forest-band').backgroundImage, /linear-gradient/)
+  assert.equal(getTheme('unknown').id, 'classic-plain')
 })
