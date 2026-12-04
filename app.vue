@@ -4,8 +4,8 @@
     :style="festivalStyle"
     :data-theme="currentTheme"
   >
-    <div v-if="themeObj.festival && !isMacrowaveMode" class="festival-decor festival-decor-left" aria-hidden="true">{{ themeObj.festival.motifs[0] }}</div>
-    <div v-if="themeObj.festival && !isMacrowaveMode" class="festival-decor festival-decor-right" aria-hidden="true">{{ themeObj.festival.motifs[1] }}</div>
+    <div v-if="themeObj.festival && !isMacrowaveMode && !isPresentationMode" class="festival-decor festival-decor-left" aria-hidden="true">{{ themeObj.festival.motifs[0] }}</div>
+    <div v-if="themeObj.festival && !isMacrowaveMode && !isPresentationMode" class="festival-decor festival-decor-right" aria-hidden="true">{{ themeObj.festival.motifs[1] }}</div>
 
     <div v-if="!isMacrowaveMode && !isPresentationMode" :class="[themeObj.festival ? 'festival-banner' : themeObj.bg, 'site-marquee text-white overflow-hidden whitespace-nowrap py-2 px-4 relative transition-colors duration-300']">
       <div class="inline-block animate-marquee">
