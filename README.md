@@ -16,7 +16,7 @@ cron-job.org 應每小時呼叫 `https://590bbs.vercel.app/api/cron-render`。�
 
 首次啟用請在 Supabase SQL Editor 執行 `supabase/migrations/202612030001_create_local_presentations.sql`。此資料表只允許公開讀取；建立、儲存、刪除由站內 API 驗證管理員密碼後，使用伺服器專用的 Supabase key 執行。在 Vercel Preview 與 Production 設定 `SUPABASE_SECRET_KEY`（Supabase 專案的 Secret Key），重新部署後即可先在 Preview 驗證、再發布正式站；請勿將此 key 放進 `NUXT_PUBLIC_*` 變數或前端程式。
 
-觀看者可播放簡報。編輯者使用網站管理員密碼進入編輯模式，可新增、複製、排序與刪除投影片，加入文字或 PNG／JPEG／WebP 圖片、拖曳位置及調整樣式；修改會自動存回資料庫。單張圖片限制 1 MB，整份簡報資料限制 2.5 MB，以免超過資料庫及 API 的請求大小限制。
+觀看者可播放簡報。編輯者使用網站管理員密碼進入編輯模式，可新增、複製、排序與刪除投影片，加入文字或 PNG／JPEG／WebP 圖片、拖曳位置及調整樣式；點選畫布中的文字框即可直接輸入，文字框左上角的圖示可拖曳移動。修改會自動存回資料庫。單張圖片限制 1 MB，整份簡報資料限制 2.5 MB，以免超過資料庫及 API 的請求大小限制。
 
 編輯器提供 100 種佈景主題（經典與專業設計各 50 種）和 20 種播放轉場。觀看者與編輯者都能從簡報頁的「匯出」選單下載 PDF 或可編輯的 PPTX。播放轉場僅在本站生效，不會寫入匯出檔。需要 Google 簡報時，可下載 PPTX 並上傳至 Google 雲端硬碟，以 Google 簡報開啟，再另存為原生 Google 簡報；此流程由使用者在自己的 Google 帳號操作，網站不需保管 Google OAuth 憑證。
 

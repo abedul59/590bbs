@@ -65,13 +65,15 @@
           </div>
           <div ref="canvas" class="slide-canvas relative aspect-video w-full overflow-hidden rounded-xl border bg-white shadow-lg" :style="slideStyle(currentSlide)" @click.self="selectedId = null">
             <div v-for="element in currentSlide?.elements || []" :key="element.id" class="absolute" :class="editing && selectedId === element.id ? 'outline outline-2 outline-indigo-500' : ''" :style="elementStyle(element)" @pointerdown.stop="beginDrag($event, element)">
-              <span v-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words overflow-hidden" :style="textStyle(element)">{{ element.text || (editing ? '選取後在右側輸入文字' : '') }}</span>
+              <textarea v-if="editing && element.type === 'text'" :value="element.text" :data-element-id="element.id" class="slide-textarea block h-full w-full whitespace-pre-wrap break-words" :style="textStyle(element)" :aria-label="`投影片文字：${element.text || '空白'}`" placeholder="點此輸入文字" maxlength="5000" spellcheck="false" @focus="selectedId = element.id" @pointerdown.stop @input="updateInlineText(element, $event)"></textarea>
+              <span v-else-if="element.type === 'text'" class="block h-full w-full whitespace-pre-wrap break-words overflow-hidden" :style="textStyle(element)">{{ element.text }}</span>
               <img v-else-if="element.type === 'image'" :src="element.src" alt="投影片圖片" class="h-full w-full object-contain">
               <span v-else class="block h-full w-full" :style="shapeStyle(element)"></span>
+              <button v-if="editing && selectedId === element.id && element.type === 'text'" type="button" class="drag-handle" aria-label="拖曳移動文字框" title="拖曳移動文字框" @pointerdown.stop.prevent="beginDrag($event, element)">⠿</button>
               <span v-if="editing && selectedId === element.id" class="resize-handle" aria-label="拖曳調整大小" @pointerdown.stop="beginResize($event, element)"></span>
             </div>
           </div>
-          <p class="text-center text-xs text-gray-500">{{ activeIndex + 1 }} / {{ slides.length }} · {{ editing ? '點選並拖曳元素；在右側調整內容與尺寸' : '按「編輯簡報」可修改內容' }}</p>
+          <p class="text-center text-xs text-gray-500">{{ activeIndex + 1 }} / {{ slides.length }} · {{ editing ? '直接點文字框輸入；拖曳文字框左上角圖示可移動' : '按「編輯簡報」可修改內容' }}</p>
           <label v-if="editing" class="block rounded-xl border bg-white p-3 text-sm font-medium text-gray-700">講者備註
             <textarea v-model="currentSlide.notes" rows="3" maxlength="5000" class="mt-2 w-full rounded-lg border p-2 font-normal" placeholder="播放時只有編輯者在此查看；不會顯示在投影片上" @input="markDirty" />
           </label>
@@ -99,7 +101,7 @@
           </label>
           <template v-if="editing && selectedElement">
             <hr>
-            <h3 class="font-bold">{{ selectedElement.type === 'text' ? '文字' : '圖片' }}設定</h3>
+            <h3 class="font-bold">{{ selectedElement.type === 'text' ? '文字' : selectedElement.type === 'shape' ? '圖形' : '圖片' }}設定</h3>
             <label v-if="selectedElement.type === 'text'" class="block text-sm">內容
               <textarea v-model="selectedElement.text" rows="5" class="mt-1 w-full rounded-lg border p-2" @input="markDirty" />
             </label>
@@ -144,7 +146,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getTodayPassword } from '@/utils/auth'
 import { newSlide } from '@/utils/localPresentation'
 import { getTheme, getThemeStyle, layoutOptions, themes, transitions } from '@/utils/presentationDesign'
@@ -301,6 +303,15 @@ const addText = () => {
   currentSlide.value.elements.push(element)
   selectedId.value = element.id
   markDirty()
+  nextTick(() => {
+    const input = canvas.value?.querySelector(`textarea[data-element-id="${element.id}"]`)
+    input?.focus()
+    input?.select()
+  })
+}
+const updateInlineText = (element, event) => {
+  element.text = event.target.value
+  markDirty()
 }
 const addShape = () => {
   const element = { id: crypto.randomUUID(), type: 'shape', shape: newShape.value, x: 25, y: 25, w: 40, h: newShape.value === 'line' ? 5 : 40, fill: getTheme(currentSlide.value.themeId).accent, rotation: 0 }
@@ -365,8 +376,8 @@ const moveElement = direction => {
   elements.splice(target, 0, element)
   markDirty()
 }
-const elementStyle = element => ({ left: `${element.x}%`, top: `${element.y}%`, width: `${element.w}%`, height: `${element.h}%`, cursor: editing.value && !presenting.value ? 'move' : 'default' })
-const textStyle = element => ({ color: element.color, fontSize: `${element.fontSize / 9.6}cqw`, fontWeight: element.bold ? '700' : '400', fontStyle: element.italic ? 'italic' : 'normal', textDecoration: element.underline ? 'underline' : 'none', fontFamily: element.fontFamily || 'sans-serif', textAlign: element.align })
+const elementStyle = element => ({ left: `${element.x}%`, top: `${element.y}%`, width: `${element.w}%`, height: `${element.h}%`, cursor: editing.value && !presenting.value && element.type !== 'text' ? 'move' : 'default' })
+const textStyle = element => ({ color: element.color, fontSize: `${element.fontSize / 9.6}cqw`, fontWeight: element.bold ? '700' : '400', fontStyle: element.italic ? 'italic' : 'normal', textDecoration: element.underline ? 'underline' : 'none', fontFamily: element.fontFamily || 'sans-serif', textAlign: element.align, lineHeight: 1.2 })
 const shapeStyle = element => ({ backgroundColor: element.fill, borderRadius: element.shape === 'ellipse' ? '50%' : '0', clipPath: element.shape === 'triangle' ? 'polygon(50% 0, 100% 100%, 0 100%)' : undefined, height: element.shape === 'line' ? '8%' : '100%', marginTop: element.shape === 'line' ? '45%' : undefined, transform: `rotate(${element.rotation || 0}deg)` })
 const beginDrag = (event, element) => {
   if (!editing.value || presenting.value) return
@@ -413,6 +424,9 @@ onBeforeRouteLeave(() => {
 
 <style scoped>
 .slide-canvas { container-type: inline-size; }
+.slide-textarea { background: transparent; border: 0; outline: 0; padding: 0; margin: 0; resize: none; overflow: auto; caret-color: currentColor; }
+.slide-textarea::placeholder { color: currentColor; opacity: .5; }
+.drag-handle { position: absolute; left: -9px; top: -25px; z-index: 3; width: 27px; height: 25px; border: 1px solid #c7d2fe; border-radius: 5px; background: #fff; color: #4338ca; cursor: move; font-size: 18px; line-height: 1; }
 .resize-handle { position: absolute; right: -6px; bottom: -6px; width: 14px; height: 14px; border: 2px solid white; border-radius: 3px; background: #4f46e5; cursor: nwse-resize; z-index: 2; }
 .transition-fade { animation: fade .55s ease both; }
 .transition-fade-out { animation: fadeOutIn .75s ease both; }
