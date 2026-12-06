@@ -23,6 +23,7 @@ import (
 
 const (
 	defaultTelegramAPIURL = "https://api.telegram.org"
+	telegramPartSize      = 45 * 1024 * 1024
 	sharedConfigName      = "config.json"
 	configName            = "shjhs_uploader_config.json"
 )
@@ -37,17 +38,18 @@ type AppConfig struct {
 }
 
 type QueueItem struct {
-	Path         string
-	Name         string
-	Size         int64
-	RecordingAt  time.Time
-	DateSource   string
-	Hash         string
-	Status       string
-	Error        string
-	MessageID    int64
-	TelegramURL  string
-	UploadedName string
+	Path          string
+	Name          string
+	Size          int64
+	RecordingAt   time.Time
+	DateSource    string
+	Hash          string
+	Status        string
+	Error         string
+	MessageID     int64
+	TelegramURL   string
+	UploadedName  string
+	UploadedParts []UploadResult
 }
 
 type UploadResult struct {
@@ -244,6 +246,18 @@ func saveConfig(path string, config AppConfig) error {
 	return os.WriteFile(path, data, 0600)
 }
 
+func resolveConfigPath(executableDirectory, workingDirectory string) string {
+	executableConfig := filepath.Join(executableDirectory, sharedConfigName)
+	if info, err := os.Stat(executableConfig); err == nil && !info.IsDir() {
+		return executableConfig
+	}
+	workingConfig := filepath.Join(workingDirectory, sharedConfigName)
+	if info, err := os.Stat(workingConfig); err == nil && !info.IsDir() {
+		return workingConfig
+	}
+	return executableConfig
+}
+
 func loadConfig(path string) (AppConfig, error) {
 	config := AppConfig{TelegramAPIURL: defaultTelegramAPIURL}
 	data, err := os.ReadFile(path)
@@ -423,6 +437,13 @@ func telegramMessageLink(chatID string, response telegramSendResponse) string {
 }
 
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
+	return client.uploadEvidenceParts(ctx, item, progress, telegramPartSize)
+}
+
+func (client *APIClient) uploadEvidenceParts(ctx context.Context, item *QueueItem, progress func(int64, int64), partSize int64) (UploadResult, error) {
+	if partSize <= 0 {
+		return UploadResult{}, errors.New("分段大小必須大於 0")
+	}
 	telegramURL := client.Config.TelegramAPIURL
 	if telegramURL == "" {
 		telegramURL = defaultTelegramAPIURL
@@ -436,27 +457,67 @@ func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, pr
 		return UploadResult{}, err
 	}
 	defer file.Close()
+	item.UploadedName = uploadFileName(item)
+	parts := int((item.Size + partSize - 1) / partSize)
+	if parts == 0 {
+		parts = 1
+	}
+	if len(item.UploadedParts) > parts {
+		return UploadResult{}, errors.New("已上傳分段數超過檔案分段數，請重新選取檔案")
+	}
+	for index := len(item.UploadedParts); index < parts; index++ {
+		if err := ctx.Err(); err != nil {
+			return UploadResult{}, err
+		}
+		offset := int64(index) * partSize
+		length := item.Size - offset
+		if length > partSize {
+			length = partSize
+		}
+		name := item.UploadedName
+		caption := ""
+		if parts > 1 {
+			name = fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
+			caption = fmt.Sprintf("原檔：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載所有分段後依序合併。", item.Name, index+1, parts, item.Hash)
+		}
+		result, err := client.sendDocumentPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress)
+		if err != nil {
+			return UploadResult{}, fmt.Errorf("第 %d/%d 段上傳失敗：%w", index+1, parts, err)
+		}
+		item.UploadedParts = append(item.UploadedParts, result)
+	}
+	return item.UploadedParts[0], nil
+}
 
+func (client *APIClient) sendDocumentPart(ctx context.Context, file *os.File, apiURL, name, caption string, offset, length, total int64, progress func(int64, int64)) (UploadResult, error) {
 	var header bytes.Buffer
 	multipartWriter := multipart.NewWriter(&header)
-	item.UploadedName = uploadFileName(item)
 	if err := multipartWriter.WriteField("chat_id", client.Config.TelegramChatID); err != nil {
 		return UploadResult{}, err
 	}
 	if err := multipartWriter.WriteField("message_thread_id", strconv.Itoa(client.Config.TopicID)); err != nil {
 		return UploadResult{}, err
 	}
-	if _, err := multipartWriter.CreateFormFile("document", item.UploadedName); err != nil {
+	if caption != "" {
+		if err := multipartWriter.WriteField("caption", caption); err != nil {
+			return UploadResult{}, err
+		}
+	}
+	if _, err := multipartWriter.CreateFormFile("document", name); err != nil {
 		return UploadResult{}, err
 	}
 	footer := []byte("\r\n--" + multipartWriter.Boundary() + "--\r\n")
-	wrapped := &progressReader{reader: file, total: item.Size, callback: progress}
+	wrapped := &progressReader{reader: io.NewSectionReader(file, offset, length), total: length, callback: func(read, _ int64) {
+		if progress != nil {
+			progress(offset+read, total)
+		}
+	}}
 	body := io.MultiReader(bytes.NewReader(header.Bytes()), wrapped, bytes.NewReader(footer))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/bot"+client.Config.TelegramToken+"/sendDocument", body)
 	if err != nil {
 		return UploadResult{}, err
 	}
-	req.ContentLength = int64(header.Len()) + item.Size + int64(len(footer))
+	req.ContentLength = int64(header.Len()) + length + int64(len(footer))
 	req.Header.Set("Content-Type", multipartWriter.FormDataContentType())
 	response, err := client.httpClient().Do(req)
 	if err != nil {

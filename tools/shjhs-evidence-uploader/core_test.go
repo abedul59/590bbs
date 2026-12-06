@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -209,6 +210,34 @@ func TestLocalConfigPrefillsSharedCredentials(t *testing.T) {
 	}
 }
 
+func TestResolveConfigPath(t *testing.T) {
+	root := t.TempDir()
+	exeDir := filepath.Join(root, "exe")
+	cwdDir := filepath.Join(root, "working")
+	for _, directory := range []string{exeDir, cwdDir} {
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exePath := filepath.Join(exeDir, sharedConfigName)
+	cwdPath := filepath.Join(cwdDir, sharedConfigName)
+	if got := resolveConfigPath(exeDir, cwdDir); got != exePath {
+		t.Fatalf("default path %q, want %q", got, exePath)
+	}
+	if err := os.WriteFile(cwdPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveConfigPath(exeDir, cwdDir); got != cwdPath {
+		t.Fatalf("working directory path %q, want %q", got, cwdPath)
+	}
+	if err := os.WriteFile(exePath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveConfigPath(exeDir, cwdDir); got != exePath {
+		t.Fatalf("executable path %q, want %q", got, exePath)
+	}
+}
+
 func TestTelegramMessageLink(t *testing.T) {
 	result := telegramSendResponse{}
 	result.Result.MessageID = 99
@@ -219,5 +248,66 @@ func TestTelegramMessageLink(t *testing.T) {
 	result.Result.Chat.Username = "schoolgroup"
 	if got := telegramMessageLink("@schoolgroup", result); got != "https://t.me/schoolgroup/99" {
 		t.Fatalf("public group link: %s", got)
+	}
+}
+
+func TestLargeUploadSplitsAndResumesWithoutRepeatingSuccessfulParts(t *testing.T) {
+	var names, contents []string
+	requestCount := 0
+	failSecondPart := true
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requestCount++
+		if err := request.ParseMultipartForm(1024); err != nil {
+			http.Error(writer, err.Error(), http.StatusBadRequest)
+			return
+		}
+		file, header, err := request.FormFile("document")
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data, _ := io.ReadAll(file)
+		_ = file.Close()
+		if !strings.Contains(request.FormValue("caption"), "原檔 SHA-256：test-hash") {
+			http.Error(writer, "missing reconstruction metadata", http.StatusBadRequest)
+			return
+		}
+		if requestCount == 2 && failSecondPart {
+			failSecondPart = false
+			http.Error(writer, `{"ok":false,"description":"temporary failure"}`, http.StatusBadRequest)
+			return
+		}
+		names = append(names, header.Filename)
+		contents = append(contents, string(data))
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890}}}`))
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "recording.3gpp")
+	if err := os.WriteFile(path, []byte("abcdefghijklmnopqrst"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	item, err := makeQueueItem(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Hash = "test-hash"
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", TopicID: 1}, HTTPClient: server.Client()}
+	if _, err := client.uploadEvidenceParts(context.Background(), item, nil, 8); err == nil {
+		t.Fatal("expected the second part to fail")
+	}
+	if len(item.UploadedParts) != 1 {
+		t.Fatalf("saved %d successful parts, want 1", len(item.UploadedParts))
+	}
+	var read, total int64
+	result, err := client.uploadEvidenceParts(context.Background(), item, func(r, t int64) { read, total = r, t }, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requestCount != 4 || len(item.UploadedParts) != 3 || result.TelegramLink != "https://t.me/c/1234567890/99" || read != 20 || total != 20 {
+		t.Fatalf("resume failed: requests=%d parts=%d result=%+v progress=%d/%d", requestCount, len(item.UploadedParts), result, read, total)
+	}
+	if strings.Join(contents, "") != "abcdefghijklmnopqrst" || !strings.HasSuffix(names[0], ".part001of003") || !strings.HasSuffix(names[2], ".part003of003") {
+		t.Fatalf("parts cannot reconstruct original: %v %v", names, contents)
 	}
 }
