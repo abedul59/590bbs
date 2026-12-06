@@ -71,24 +71,28 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 		case request.Method == http.MethodGet && request.URL.Path == "/rest/v1/evidence_logs":
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte("[]"))
-		case request.Method == http.MethodPost && request.URL.Path == "/upload/":
+		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendDocument":
+			if request.ContentLength <= 0 || len(request.TransferEncoding) != 0 {
+				http.Error(writer, "Telegram upload needs a fixed Content-Length", http.StatusBadRequest)
+				return
+			}
 			if err := request.ParseMultipartForm(1 << 20); err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
 			}
-			file, header, err := request.FormFile("file")
+			file, header, err := request.FormFile("document")
 			if err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
 			}
 			defer file.Close()
 			_, _ = io.Copy(io.Discard, file)
-			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a" || request.FormValue("topic_id") != "45" {
+			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a" || request.FormValue("message_thread_id") != "45" || request.FormValue("chat_id") != "-1001234567890" {
 				http.Error(writer, "unexpected upload metadata", http.StatusBadRequest)
 				return
 			}
 			writer.Header().Set("Content-Type", "application/json")
-			_, _ = writer.Write([]byte(`{"success":true,"telegram_link":"https://t.me/c/1/99","message_id":99}`))
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890}}}`))
 		case request.Method == http.MethodPost && request.URL.Path == "/rest/v1/evidence_logs":
 			if err := json.NewDecoder(request.Body).Decode(&inserted); err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
@@ -109,15 +113,19 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &APIClient{Config: AppConfig{APIURL: server.URL, SupabaseURL: server.URL, SupabaseKey: "test", TopicID: 45}, HTTPClient: server.Client()}
-	if err := client.processItem(context.Background(), item, nil); err != nil {
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", SupabaseURL: server.URL, SupabaseKey: "test", TopicID: 45}, HTTPClient: server.Client()}
+	var readBytes, totalBytes int64
+	if err := client.processItem(context.Background(), item, func(read, total int64) { readBytes, totalBytes = read, total }); err != nil {
 		t.Fatal(err)
 	}
 	if item.Status != "完成" {
 		t.Fatalf("unexpected status: %s", item.Status)
 	}
-	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" {
+	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" {
 		t.Fatalf("unexpected evidence row: %+v", inserted)
+	}
+	if readBytes != item.Size || totalBytes != item.Size {
+		t.Fatalf("progress = %d/%d, want %d", readBytes, totalBytes, item.Size)
 	}
 }
 
@@ -142,11 +150,74 @@ func TestProcessItemSkipsDuplicateHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &APIClient{Config: AppConfig{APIURL: server.URL, SupabaseURL: server.URL, SupabaseKey: "test", TopicID: 45}, HTTPClient: server.Client()}
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", SupabaseURL: server.URL, SupabaseKey: "test", TopicID: 45}, HTTPClient: server.Client()}
 	if err := client.processItem(context.Background(), item, nil); err != nil {
 		t.Fatal(err)
 	}
 	if uploadCalled || item.Status != "已存在，略過" {
 		t.Fatalf("duplicate was not skipped: called=%v status=%s", uploadCalled, item.Status)
+	}
+}
+
+func TestLocalConfigPrefillsSharedCredentials(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, sharedConfigName)
+	if err := os.WriteFile(path, []byte(`{"other_tool":{"enabled":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := AppConfig{
+		TelegramAPIURL: defaultTelegramAPIURL, TelegramToken: "123:local-token", TelegramChatID: "-1001234567890",
+		SupabaseURL: "https://example.supabase.co", SupabaseKey: "anon-test", TopicID: 45,
+	}
+	if err := saveConfig(path, want); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded != want {
+		t.Fatalf("loaded %+v, want %+v", loaded, want)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err := json.Unmarshal(contents, &saved); err != nil {
+		t.Fatalf("other settings were lost: %s (%v)", contents, err)
+	}
+	var otherTool struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(saved["other_tool"], &otherTool); err != nil || !otherTool.Enabled {
+		t.Fatalf("other settings were lost: %s (%v)", contents, err)
+	}
+	if err := validateConfig(loaded); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(directory, configName)
+	if err := os.WriteFile(legacy, []byte(`{"supabase_url":"https://legacy.supabase.co","supabase_key":"old","telegram_bot_token":"123:legacy","telegram_chat_id":"-100987","topic_id":88}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	partial := AppConfig{SupabaseURL: want.SupabaseURL}
+	if err := loadLegacyConfig(legacy, &partial); err != nil {
+		t.Fatal(err)
+	}
+	if partial.SupabaseURL != want.SupabaseURL || partial.SupabaseKey != "old" || partial.TelegramToken != "123:legacy" || partial.TelegramChatID != "-100987" || partial.TopicID != 88 {
+		t.Fatalf("legacy migration lost shared settings: %+v", partial)
+	}
+}
+
+func TestTelegramMessageLink(t *testing.T) {
+	result := telegramSendResponse{}
+	result.Result.MessageID = 99
+	result.Result.Chat.ID = -1001234567890
+	if got := telegramMessageLink("-1001234567890", result); got != "https://t.me/c/1234567890/99" {
+		t.Fatalf("private supergroup link: %s", got)
+	}
+	result.Result.Chat.Username = "schoolgroup"
+	if got := telegramMessageLink("@schoolgroup", result); got != "https://t.me/schoolgroup/99" {
+		t.Fatalf("public group link: %s", got)
 	}
 }

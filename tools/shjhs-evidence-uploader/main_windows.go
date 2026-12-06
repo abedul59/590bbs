@@ -56,22 +56,24 @@ func formatSize(size int64) string {
 }
 
 var (
-	mainWindow       *walk.MainWindow
-	apiURLInput      *walk.LineEdit
-	supabaseInput    *walk.LineEdit
-	supabaseKeyInput *walk.LineEdit
-	topicInput       *walk.LineEdit
-	tableView        *walk.TableView
-	progressBar      *walk.ProgressBar
-	statusLabel      *walk.Label
-	logBox           *walk.TextEdit
-	selectButton     *walk.PushButton
-	uploadButton     *walk.PushButton
-	clearButton      *walk.PushButton
-	cancelButton     *walk.PushButton
-	model            = &queueModel{}
-	configPath       string
-	cancelUpload     context.CancelFunc
+	mainWindow         *walk.MainWindow
+	telegramTokenInput *walk.LineEdit
+	telegramChatInput  *walk.LineEdit
+	supabaseInput      *walk.LineEdit
+	supabaseKeyInput   *walk.LineEdit
+	topicInput         *walk.LineEdit
+	tableView          *walk.TableView
+	progressBar        *walk.ProgressBar
+	statusLabel        *walk.Label
+	logBox             *walk.TextEdit
+	selectButton       *walk.PushButton
+	uploadButton       *walk.PushButton
+	clearButton        *walk.PushButton
+	cancelButton       *walk.PushButton
+	model              = &queueModel{}
+	configPath         string
+	telegramAPIURL     = defaultTelegramAPIURL
+	cancelUpload       context.CancelFunc
 )
 
 func applicationDirectory() string {
@@ -98,8 +100,9 @@ func configFromForm() (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("Telegram Topic ID 格式錯誤")
 	}
 	config := AppConfig{
-		APIURL: strings.TrimSpace(apiURLInput.Text()), SupabaseURL: strings.TrimSpace(supabaseInput.Text()),
-		SupabaseKey: strings.TrimSpace(supabaseKeyInput.Text()), TopicID: topicID,
+		TelegramAPIURL: telegramAPIURL,
+		TelegramToken:  strings.TrimSpace(telegramTokenInput.Text()), TelegramChatID: strings.TrimSpace(telegramChatInput.Text()),
+		SupabaseURL: strings.TrimSpace(supabaseInput.Text()), SupabaseKey: strings.TrimSpace(supabaseKeyInput.Text()), TopicID: topicID,
 	}
 	if err := validateConfig(config); err != nil {
 		return AppConfig{}, err
@@ -118,7 +121,7 @@ func persistFormConfig(showMessage bool) (AppConfig, bool) {
 		return AppConfig{}, false
 	}
 	if showMessage {
-		appendLog("💾 設定已儲存在程式旁的 " + configName)
+		appendLog("💾 設定已儲存於 EXE 旁的 config.json。")
 	}
 	return config, true
 }
@@ -260,19 +263,41 @@ func beginUpload() {
 
 func loadInitialConfig() AppConfig {
 	directory := applicationDirectory()
-	configPath = filepath.Join(directory, configName)
+	configPath = filepath.Join(directory, sharedConfigName)
 	config, err := loadConfig(configPath)
 	if err != nil {
-		config = AppConfig{APIURL: defaultAPIURL}
+		config = AppConfig{TelegramAPIURL: defaultTelegramAPIURL}
 	}
-	if config.SupabaseURL == "" || config.SupabaseKey == "" {
-		_ = loadLegacyConfig(filepath.Join(directory, "config.json"), &config)
+	if oldConfig, oldErr := loadConfig(filepath.Join(directory, configName)); oldErr == nil {
+		fillMissingConfig(&config, oldConfig)
 	}
+	if userConfigDir, configErr := os.UserConfigDir(); configErr == nil {
+		if oldConfig, oldErr := loadConfig(filepath.Join(userConfigDir, "590bbs", configName)); oldErr == nil {
+			fillMissingConfig(&config, oldConfig)
+		}
+	}
+	topicID, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("SHJHS_TELEGRAM_TOPIC_ID")))
+	fillMissingConfig(&config, AppConfig{
+		SupabaseURL: os.Getenv("SUPABASE_URL"), SupabaseKey: os.Getenv("SUPABASE_KEY"),
+		TelegramToken:  firstNonEmpty(os.Getenv("SHJHS_TELEGRAM_BOT_TOKEN"), os.Getenv("TELEGRAM_BOT_TOKEN")),
+		TelegramChatID: firstNonEmpty(os.Getenv("SHJHS_TELEGRAM_CHAT_ID"), os.Getenv("TELEGRAM_CHAT_ID")),
+		TopicID:        topicID,
+	})
 	return config
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func main() {
 	config := loadInitialConfig()
+	telegramAPIURL = config.TelegramAPIURL
 	err := MainWindow{
 		AssignTo: &mainWindow,
 		Title:    "SHJHS 輔導錄音自動歸檔工具",
@@ -280,20 +305,21 @@ func main() {
 		Layout:   VBox{Margins: Margins{Left: 12, Top: 12, Right: 12, Bottom: 12}},
 		Children: []Widget{
 			Label{Text: "SHJHS 輔導紀錄中心｜錄音證據批次上傳", Font: Font{PointSize: 15, Bold: true}},
-			Label{Text: "日期判斷：優先採檔名日期；否則取 Windows 建立／修改時間中較早者。每個檔案會自動寫入網站對應日期。"},
+			Label{Text: "日期判斷：優先採檔名日期；否則取 Windows 建立／修改時間中較早者。由本機直接上傳 Telegram 與 Supabase。"},
 			GroupBox{
-				Title: "連線設定（只儲存在本機）", Layout: Grid{Columns: 4},
+				Title: "共用連線設定（啟動時預讀；只儲存在本機）", Layout: Grid{Columns: 4},
 				Children: []Widget{
-					Label{Text: "SHJHS Render API"}, LineEdit{AssignTo: &apiURLInput, Text: config.APIURL, ColumnSpan: 3},
 					Label{Text: "Supabase URL"}, LineEdit{AssignTo: &supabaseInput, Text: config.SupabaseURL, ColumnSpan: 3},
 					Label{Text: "Supabase Key"}, LineEdit{AssignTo: &supabaseKeyInput, Text: config.SupabaseKey, PasswordMode: true, ColumnSpan: 3},
+					Label{Text: "Telegram Bot Token"}, LineEdit{AssignTo: &telegramTokenInput, Text: config.TelegramToken, PasswordMode: true, ColumnSpan: 3},
+					Label{Text: "Telegram Chat ID"}, LineEdit{AssignTo: &telegramChatInput, Text: config.TelegramChatID, ColumnSpan: 3},
 					Label{Text: "Telegram Topic ID"}, LineEdit{AssignTo: &topicInput, Text: func() string {
 						if config.TopicID > 0 {
 							return strconv.Itoa(config.TopicID)
 						}
 						return ""
 					}()},
-					PushButton{Text: "💾 儲存設定", OnClicked: func() { persistFormConfig(true) }, ColumnSpan: 2},
+					PushButton{Text: "💾 儲存共用設定", OnClicked: func() { persistFormConfig(true) }, ColumnSpan: 2},
 				},
 			},
 			Composite{Layout: HBox{}, Children: []Widget{
@@ -322,9 +348,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	appendLog("✅ 工具已啟動。設定檔與憑證不會寫入 EXE 或 Git。")
-	if config.SupabaseURL != "" && config.SupabaseKey != "" && config.TopicID == 0 {
-		appendLog("ℹ️ 已從舊 config.json 匯入 Supabase 設定；請補填 Telegram Topic ID。")
+	appendLog("✅ 工具已啟動。已預讀本機共用設定；檔案處理與 SHA-256 計算都在本機執行，不經 Render。")
+	if config.TelegramToken == "" || config.TelegramChatID == "" || config.TopicID == 0 {
+		appendLog("ℹ️ 首次直傳 Telegram 需補填 Bot Token、Chat ID 與 Topic ID，儲存一次後會自動預讀。")
 	}
 	mainWindow.Run()
 }
