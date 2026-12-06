@@ -22,15 +22,18 @@ import (
 )
 
 const (
-	defaultAPIURL = "https://five90bbs-telegram-shjhs-api.onrender.com"
-	configName    = "shjhs_uploader_config.json"
+	defaultTelegramAPIURL = "https://api.telegram.org"
+	sharedConfigName      = "config.json"
+	configName            = "shjhs_uploader_config.json"
 )
 
 type AppConfig struct {
-	APIURL      string `json:"api_url"`
-	SupabaseURL string `json:"supabase_url"`
-	SupabaseKey string `json:"supabase_key"`
-	TopicID     int    `json:"topic_id"`
+	TelegramAPIURL string `json:"telegram_api_url,omitempty"`
+	TelegramToken  string `json:"telegram_bot_token"`
+	TelegramChatID string `json:"telegram_chat_id"`
+	SupabaseURL    string `json:"supabase_url"`
+	SupabaseKey    string `json:"supabase_key"`
+	TopicID        int    `json:"topic_id"`
 }
 
 type QueueItem struct {
@@ -44,16 +47,12 @@ type QueueItem struct {
 	Error        string
 	MessageID    int64
 	TelegramURL  string
-	RemoteHash   string
 	UploadedName string
 }
 
 type UploadResult struct {
-	Success      bool   `json:"success"`
 	TelegramLink string `json:"telegram_link"`
 	MessageID    int64  `json:"message_id"`
-	FileHash     string `json:"file_hash"`
-	Detail       string `json:"detail"`
 }
 
 type EvidenceRecord struct {
@@ -183,14 +182,31 @@ func normalizeBaseURL(raw string) (string, error) {
 }
 
 func validateConfig(config AppConfig) error {
-	if _, err := normalizeBaseURL(config.APIURL); err != nil {
-		return fmt.Errorf("Render API：%w", err)
+	telegramURL := config.TelegramAPIURL
+	if telegramURL == "" {
+		telegramURL = defaultTelegramAPIURL
+	}
+	if _, err := normalizeBaseURL(telegramURL); err != nil {
+		return fmt.Errorf("Telegram API：%w", err)
 	}
 	if _, err := normalizeBaseURL(config.SupabaseURL); err != nil {
 		return fmt.Errorf("Supabase URL：%w", err)
 	}
 	if strings.TrimSpace(config.SupabaseKey) == "" {
 		return errors.New("Supabase Key 不能空白")
+	}
+	if strings.TrimSpace(config.TelegramToken) == "" {
+		return errors.New("Telegram Bot Token 不能空白")
+	}
+	if !regexp.MustCompile(`^\d+:[A-Za-z0-9_-]+$`).MatchString(strings.TrimSpace(config.TelegramToken)) {
+		return errors.New("Telegram Bot Token 格式錯誤")
+	}
+	if strings.TrimSpace(config.TelegramChatID) == "" {
+		return errors.New("Telegram Chat ID 不能空白")
+	}
+	chatID := strings.TrimSpace(config.TelegramChatID)
+	if !strings.HasPrefix(chatID, "@") && !regexp.MustCompile(`^-100\d+$`).MatchString(chatID) {
+		return errors.New("Telegram Chat ID 請使用 @公開群組名稱或 -100 開頭的超級群組 ID")
 	}
 	if config.TopicID <= 0 {
 		return errors.New("Telegram Topic ID 必須大於 0")
@@ -199,15 +215,37 @@ func validateConfig(config AppConfig) error {
 }
 
 func saveConfig(path string, config AppConfig) error {
-	data, err := json.MarshalIndent(config, "", "  ")
+	fields := map[string]json.RawMessage{}
+	if existing, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(existing, &fields); err != nil {
+			return fmt.Errorf("現有設定檔格式錯誤：%w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	updated, err := json.Marshal(config)
 	if err != nil {
+		return err
+	}
+	var known map[string]json.RawMessage
+	if err := json.Unmarshal(updated, &known); err != nil {
+		return err
+	}
+	for key, value := range known {
+		fields[key] = value
+	}
+	data, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0600)
 }
 
 func loadConfig(path string) (AppConfig, error) {
-	config := AppConfig{APIURL: defaultAPIURL}
+	config := AppConfig{TelegramAPIURL: defaultTelegramAPIURL}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -218,10 +256,28 @@ func loadConfig(path string) (AppConfig, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return config, err
 	}
-	if strings.TrimSpace(config.APIURL) == "" {
-		config.APIURL = defaultAPIURL
+	if strings.TrimSpace(config.TelegramAPIURL) == "" {
+		config.TelegramAPIURL = defaultTelegramAPIURL
 	}
 	return config, nil
+}
+
+func fillMissingConfig(config *AppConfig, source AppConfig) {
+	if config.SupabaseURL == "" {
+		config.SupabaseURL = source.SupabaseURL
+	}
+	if config.SupabaseKey == "" {
+		config.SupabaseKey = source.SupabaseKey
+	}
+	if config.TelegramToken == "" {
+		config.TelegramToken = source.TelegramToken
+	}
+	if config.TelegramChatID == "" {
+		config.TelegramChatID = source.TelegramChatID
+	}
+	if config.TopicID == 0 {
+		config.TopicID = source.TopicID
+	}
 }
 
 func loadLegacyConfig(path string, config *AppConfig) error {
@@ -230,18 +286,19 @@ func loadLegacyConfig(path string, config *AppConfig) error {
 		return err
 	}
 	var legacy struct {
-		SupabaseURL string `json:"supabase_url"`
-		SupabaseKey string `json:"supabase_key"`
+		SupabaseURL    string `json:"supabase_url"`
+		SupabaseKey    string `json:"supabase_key"`
+		TelegramToken  string `json:"telegram_bot_token"`
+		TelegramChatID string `json:"telegram_chat_id"`
+		TopicID        int    `json:"topic_id"`
 	}
 	if err := json.Unmarshal(data, &legacy); err != nil {
 		return err
 	}
-	if config.SupabaseURL == "" {
-		config.SupabaseURL = legacy.SupabaseURL
-	}
-	if config.SupabaseKey == "" {
-		config.SupabaseKey = legacy.SupabaseKey
-	}
+	fillMissingConfig(config, AppConfig{
+		SupabaseURL: legacy.SupabaseURL, SupabaseKey: legacy.SupabaseKey,
+		TelegramToken: legacy.TelegramToken, TelegramChatID: legacy.TelegramChatID, TopicID: legacy.TopicID,
+	})
 	return nil
 }
 
@@ -336,8 +393,41 @@ func (reader *progressReader) Read(buffer []byte) (int, error) {
 	return count, err
 }
 
+type telegramSendResponse struct {
+	OK          bool   `json:"ok"`
+	Description string `json:"description"`
+	Result      struct {
+		MessageID int64 `json:"message_id"`
+		Chat      struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		} `json:"chat"`
+	} `json:"result"`
+}
+
+func telegramMessageLink(chatID string, response telegramSendResponse) string {
+	if response.Result.Chat.Username != "" {
+		return fmt.Sprintf("https://t.me/%s/%d", response.Result.Chat.Username, response.Result.MessageID)
+	}
+	id := response.Result.Chat.ID
+	if id == 0 {
+		id, _ = strconv.ParseInt(strings.TrimSpace(chatID), 10, 64)
+	}
+	if id < 0 && strings.HasPrefix(strconv.FormatInt(id, 10), "-100") {
+		return fmt.Sprintf("https://t.me/c/%s/%d", strings.TrimPrefix(strconv.FormatInt(id, 10), "-100"), response.Result.MessageID)
+	}
+	if strings.HasPrefix(chatID, "@") {
+		return fmt.Sprintf("https://t.me/%s/%d", strings.TrimPrefix(chatID, "@"), response.Result.MessageID)
+	}
+	return ""
+}
+
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
-	apiURL, err := normalizeBaseURL(client.Config.APIURL)
+	telegramURL := client.Config.TelegramAPIURL
+	if telegramURL == "" {
+		telegramURL = defaultTelegramAPIURL
+	}
+	apiURL, err := normalizeBaseURL(telegramURL)
 	if err != nil {
 		return UploadResult{}, err
 	}
@@ -347,54 +437,50 @@ func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, pr
 	}
 	defer file.Close()
 
-	pipeReader, pipeWriter := io.Pipe()
-	multipartWriter := multipart.NewWriter(pipeWriter)
+	var header bytes.Buffer
+	multipartWriter := multipart.NewWriter(&header)
 	item.UploadedName = uploadFileName(item)
-	go func() {
-		defer pipeWriter.Close()
-		part, createErr := multipartWriter.CreateFormFile("file", item.UploadedName)
-		if createErr != nil {
-			_ = pipeWriter.CloseWithError(createErr)
-			return
-		}
-		wrapped := &progressReader{reader: file, total: item.Size, callback: progress}
-		if _, copyErr := io.Copy(part, wrapped); copyErr != nil {
-			_ = pipeWriter.CloseWithError(copyErr)
-			return
-		}
-		if writeErr := multipartWriter.WriteField("topic_id", strconv.Itoa(client.Config.TopicID)); writeErr != nil {
-			_ = pipeWriter.CloseWithError(writeErr)
-			return
-		}
-		if closeErr := multipartWriter.Close(); closeErr != nil {
-			_ = pipeWriter.CloseWithError(closeErr)
-		}
-	}()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/upload/", pipeReader)
+	if err := multipartWriter.WriteField("chat_id", client.Config.TelegramChatID); err != nil {
+		return UploadResult{}, err
+	}
+	if err := multipartWriter.WriteField("message_thread_id", strconv.Itoa(client.Config.TopicID)); err != nil {
+		return UploadResult{}, err
+	}
+	if _, err := multipartWriter.CreateFormFile("document", item.UploadedName); err != nil {
+		return UploadResult{}, err
+	}
+	footer := []byte("\r\n--" + multipartWriter.Boundary() + "--\r\n")
+	wrapped := &progressReader{reader: file, total: item.Size, callback: progress}
+	body := io.MultiReader(bytes.NewReader(header.Bytes()), wrapped, bytes.NewReader(footer))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/bot"+client.Config.TelegramToken+"/sendDocument", body)
 	if err != nil {
 		return UploadResult{}, err
 	}
+	req.ContentLength = int64(header.Len()) + item.Size + int64(len(footer))
 	req.Header.Set("Content-Type", multipartWriter.FormDataContentType())
 	response, err := client.httpClient().Do(req)
 	if err != nil {
-		return UploadResult{}, err
+		return UploadResult{}, fmt.Errorf("Telegram 連線失敗：%s", strings.ReplaceAll(err.Error(), client.Config.TelegramToken, "[已隱藏]"))
 	}
 	defer response.Body.Close()
-	var result UploadResult
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
-		return result, fmt.Errorf("Render API 回應無法解析（HTTP %d）：%w", response.StatusCode, err)
+	var telegram telegramSendResponse
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&telegram); err != nil {
+		return UploadResult{}, fmt.Errorf("Telegram 回應無法解析（HTTP %d）：%w", response.StatusCode, err)
 	}
-	if response.StatusCode >= 300 || !result.Success {
-		if result.Detail == "" {
-			result.Detail = fmt.Sprintf("HTTP %d", response.StatusCode)
+	if response.StatusCode >= 300 || !telegram.OK {
+		if telegram.Description == "" {
+			telegram.Description = fmt.Sprintf("HTTP %d", response.StatusCode)
 		}
-		return result, errors.New(result.Detail)
+		return UploadResult{}, errors.New(strings.ReplaceAll(telegram.Description, client.Config.TelegramToken, "[已隱藏]"))
 	}
-	if result.MessageID <= 0 || result.TelegramLink == "" {
-		return result, errors.New("Render API 未回傳 Telegram 訊息編號或連結")
+	if telegram.Result.MessageID <= 0 {
+		return UploadResult{}, errors.New("Telegram 未回傳訊息編號")
 	}
-	return result, nil
+	link := telegramMessageLink(client.Config.TelegramChatID, telegram)
+	if link == "" {
+		return UploadResult{}, errors.New("無法建立 Telegram 訊息連結；請使用公開群組 @帳號或 -100 開頭的超級群組 Chat ID")
+	}
+	return UploadResult{TelegramLink: link, MessageID: telegram.Result.MessageID}, nil
 }
 
 func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progress func(int64, int64)) error {
@@ -423,12 +509,8 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 		if err != nil {
 			return err
 		}
-		if result.FileHash != "" && !strings.EqualFold(result.FileHash, item.Hash) {
-			return fmt.Errorf("遠端 SHA-256 與本機不一致（遠端 %s）", result.FileHash)
-		}
 		item.MessageID = result.MessageID
 		item.TelegramURL = result.TelegramLink
-		item.RemoteHash = result.FileHash
 	}
 
 	item.Status = "寫入日期索引"
