@@ -270,6 +270,51 @@ func TestTelegramMessageLink(t *testing.T) {
 	}
 }
 
+func TestCheckTelegramChatIdentifiesBotAndGroup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/bot123:test-token/getMe":
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"username":"school_archive_bot"}}`))
+		case "/bot123:test-token/getChat":
+			if request.URL.Query().Get("chat_id") != "-1001234567890" {
+				http.Error(writer, "wrong chat", http.StatusBadRequest)
+				return
+			}
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"id":-1001234567890,"title":"Evidence"}}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890"}, HTTPClient: server.Client()}
+	info, err := client.checkTelegramChat(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.BotUsername != "school_archive_bot" || info.ChatTitle != "Evidence" || info.ChatID != -1001234567890 {
+		t.Fatalf("unexpected Telegram check: %+v", info)
+	}
+}
+
+func TestCheckTelegramChatExplainsInaccessibleGroup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/bot123:test-token/getMe" {
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"username":"school_archive_bot"}}`))
+			return
+		}
+		writer.WriteHeader(http.StatusBadRequest)
+		_, _ = writer.Write([]byte(`{"ok":false,"description":"Bad Request: chat not found"}`))
+	}))
+	defer server.Close()
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890"}, HTTPClient: server.Client()}
+	_, err := client.checkTelegramChat(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "school_archive_bot") || !strings.Contains(err.Error(), "Chat ID") || strings.Contains(err.Error(), "test-token") {
+		t.Fatalf("unclear or unsafe diagnosis: %v", err)
+	}
+}
+
 func TestLargeUploadSplitsAndResumesWithoutRepeatingSuccessfulParts(t *testing.T) {
 	var names, contents []string
 	requestCount := 0

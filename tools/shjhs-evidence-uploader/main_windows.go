@@ -69,6 +69,7 @@ var (
 	selectButton       *walk.PushButton
 	folderButton       *walk.PushButton
 	singleButton       *walk.PushButton
+	checkButton        *walk.PushButton
 	uploadButton       *walk.PushButton
 	clearButton        *walk.PushButton
 	cancelButton       *walk.PushButton
@@ -134,6 +135,7 @@ func setBusy(busy bool) {
 	selectButton.SetEnabled(!busy)
 	folderButton.SetEnabled(!busy)
 	singleButton.SetEnabled(!busy)
+	checkButton.SetEnabled(!busy)
 	uploadButton.SetEnabled(!busy && len(model.items) > 0)
 	clearButton.SetEnabled(!busy && len(model.items) > 0)
 	cancelButton.SetEnabled(busy)
@@ -248,6 +250,31 @@ func clearQueue() {
 	appendLog("🧹 已清除上傳清單。")
 }
 
+func checkTelegramConnection() {
+	config, err := configFromForm()
+	if err != nil {
+		walk.MsgBox(mainWindow, "設定不完整", err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	checkButton.SetEnabled(false)
+	uploadButton.SetEnabled(false)
+	appendLog("🔎 正在確認 Bot 身分與目標群組…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		info, err := (&APIClient{Config: config}).checkTelegramChat(ctx)
+		mainWindow.Synchronize(func() {
+			checkButton.SetEnabled(true)
+			uploadButton.SetEnabled(len(model.items) > 0 && cancelUpload == nil)
+		})
+		if err != nil {
+			appendLog("❌ Telegram 設定檢查失敗：" + err.Error())
+			return
+		}
+		appendLog(fmt.Sprintf("✅ Telegram 連線正常：Bot @%s 可存取「%s」（%d）。", info.BotUsername, info.ChatTitle, info.ChatID))
+	}()
+}
+
 func beginUpload() {
 	config, ok := persistFormConfig(false)
 	if !ok || len(model.items) == 0 {
@@ -267,6 +294,14 @@ func beginUpload() {
 			})
 		}()
 		client := &APIClient{Config: config}
+		appendLog("🔎 上傳前確認 Bot 與目標群組…")
+		info, err := client.checkTelegramChat(ctx)
+		if err != nil {
+			appendLog("❌ Telegram 設定檢查失敗：" + err.Error())
+			mainWindow.Synchronize(func() { statusLabel.SetText("Telegram 設定檢查失敗；請核對 Bot Token 與 Chat ID") })
+			return
+		}
+		appendLog(fmt.Sprintf("✅ Bot @%s 已連線至「%s」（%d）。", info.BotUsername, info.ChatTitle, info.ChatID))
 		completed, failed := 0, 0
 		for index, item := range model.items {
 			if ctx.Err() != nil {
@@ -388,6 +423,7 @@ func main() {
 			},
 			Composite{Layout: HBox{}, Children: []Widget{
 				Label{Text: "設定檔：" + configPath}, HSpacer{},
+				PushButton{AssignTo: &checkButton, Text: "🔎 檢查 Telegram", OnClicked: checkTelegramConnection},
 				PushButton{Text: "💾 儲存共用設定", OnClicked: func() { persistFormConfig(true) }},
 			}},
 			Composite{Layout: HBox{}, Children: []Widget{
