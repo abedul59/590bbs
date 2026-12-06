@@ -15,13 +15,13 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 
 1. 計算本機 SHA-256。
 2. 查詢 `evidence_logs.file_hash`，相同檔案已存在時直接略過。
-3. 由這台電腦直接串流上傳至 Telegram Bot API `sendDocument`，不經 Render，也不會把整個大檔讀入記憶體。
+3. 由這台電腦直接串流上傳至 Telegram Bot API `sendDocument`，不經 Render，也不會把整個大檔讀入記憶體。超過 45 MiB 的檔案會在本機分段，每段各自上傳；成功的段落在同一次選檔期間重試時不會重傳。
 4. 將 Telegram 連結、訊息編號、檔名、SHA-256 與自動判斷的 `log_date` 寫入 Supabase。
 5. 若 Telegram 已成功但 Supabase 暫時失敗，按一次上傳即可只重試資料庫寫入，不會重傳 Telegram。
 
 ## 第一次使用
 
-將 `config.example.json` 複製為 EXE 旁的 `config.json`，自行填入下列資訊，啟動 `SHJHS_Evidence_Uploader.exe` 時會自動讀取：
+將 `config.example.json` 複製為 EXE 旁的 `config.json`，自行填入下列資訊，啟動 `SHJHS_Evidence_Uploader.exe` 時會自動讀取。程式會在畫面及日誌顯示實際使用的設定檔路徑；若 EXE 旁找不到，也會查詢啟動時的工作目錄：
 
 - Supabase URL
 - Supabase anon key
@@ -31,7 +31,7 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 
 按「儲存共用設定」後，資料會寫回 EXE 旁的 `config.json`，並保留檔案中其他設定欄位。若尚未建立 `config.json`，工具也可讀取舊版 `shjhs_uploader_config.json`、Windows 使用者設定資料夾中的舊設定，以及 `SUPABASE_URL`、`SUPABASE_KEY`、`SHJHS_TELEGRAM_BOT_TOKEN`、`SHJHS_TELEGRAM_CHAT_ID`、`SHJHS_TELEGRAM_TOPIC_ID` 環境變數。Bot Token 與 Supabase Key 只存在本機設定／環境，不會包進 EXE 或提交到 Git；請勿分享該設定檔。
 
-大檔會由本機串流傳送，但 Telegram Bot API 對檔案大小有服務端限制；若 Telegram 拒絕，工具會顯示該筆錯誤，不會寫入假的 Supabase 索引。
+Telegram 公開 Bot API 的單檔限制約 50 MB，因此工具使用 45 MiB 分段。分段檔名以 `.part001of003` 等尾碼標示順序，Telegram 的說明文字包含原檔名與 SHA-256。網站索引連到第一段；要還原原始錄音，需在 Telegram 下載全部分段並依序合併，例如在 Windows 命令提示字元執行 `copy /b 第一段+第二段+第三段 原始檔名.3gpp`。只有全部分段上傳成功才會寫入 Supabase 索引。
 
 ## 本機建置
 

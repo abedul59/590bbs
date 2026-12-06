@@ -72,6 +72,7 @@ var (
 	cancelButton       *walk.PushButton
 	model              = &queueModel{}
 	configPath         string
+	configLoadNote     string
 	telegramAPIURL     = defaultTelegramAPIURL
 	cancelUpload       context.CancelFunc
 )
@@ -225,6 +226,9 @@ func beginUpload() {
 			}
 			item.Error = ""
 			appendLog(fmt.Sprintf("⏳ [%d/%d] %s → %s", index+1, len(model.items), item.Name, recordingDate(item)))
+			if item.Size > telegramPartSize {
+				appendLog(fmt.Sprintf("ℹ️ 檔案超過 Telegram 單檔限制，將分成 %d 段上傳（每段最多 45 MiB）。", (item.Size+telegramPartSize-1)/telegramPartSize))
+			}
 			mainWindow.Synchronize(func() {
 				model.PublishRowsChanged(index, index)
 				statusLabel.SetText(fmt.Sprintf("處理中 %d/%d：%s", index+1, len(model.items), item.Name))
@@ -251,7 +255,9 @@ func beginUpload() {
 			}
 			mainWindow.Synchronize(func() {
 				model.PublishRowsChanged(index, index)
-				progressBar.SetValue(100)
+				if err == nil {
+					progressBar.SetValue(100)
+				}
 			})
 		}
 		mainWindow.Synchronize(func() {
@@ -263,10 +269,16 @@ func beginUpload() {
 
 func loadInitialConfig() AppConfig {
 	directory := applicationDirectory()
-	configPath = filepath.Join(directory, sharedConfigName)
+	workingDirectory, _ := os.Getwd()
+	configPath = resolveConfigPath(directory, workingDirectory)
 	config, err := loadConfig(configPath)
 	if err != nil {
+		configLoadNote = "⚠️ 無法讀取設定檔 " + configPath + "：" + err.Error()
 		config = AppConfig{TelegramAPIURL: defaultTelegramAPIURL}
+	} else if _, statErr := os.Stat(configPath); statErr == nil {
+		configLoadNote = "✅ 已載入設定檔：" + configPath
+	} else {
+		configLoadNote = "ℹ️ 找不到 config.json；請放在 EXE 同一資料夾：" + configPath
 	}
 	if oldConfig, oldErr := loadConfig(filepath.Join(directory, configName)); oldErr == nil {
 		fillMissingConfig(&config, oldConfig)
@@ -313,15 +325,18 @@ func main() {
 					Label{Text: "Supabase Key"}, LineEdit{AssignTo: &supabaseKeyInput, Text: config.SupabaseKey, PasswordMode: true, ColumnSpan: 3},
 					Label{Text: "Telegram Bot Token"}, LineEdit{AssignTo: &telegramTokenInput, Text: config.TelegramToken, PasswordMode: true, ColumnSpan: 3},
 					Label{Text: "Telegram Chat ID"}, LineEdit{AssignTo: &telegramChatInput, Text: config.TelegramChatID, ColumnSpan: 3},
-					Label{Text: "Telegram Topic ID"}, LineEdit{AssignTo: &topicInput, Text: func() string {
+					Label{Text: "Telegram Topic ID"}, LineEdit{AssignTo: &topicInput, ColumnSpan: 3, Text: func() string {
 						if config.TopicID > 0 {
 							return strconv.Itoa(config.TopicID)
 						}
 						return ""
 					}()},
-					PushButton{Text: "💾 儲存共用設定", OnClicked: func() { persistFormConfig(true) }, ColumnSpan: 2},
 				},
 			},
+			Composite{Layout: HBox{}, Children: []Widget{
+				Label{Text: "設定檔：" + configPath}, HSpacer{},
+				PushButton{Text: "💾 儲存共用設定", OnClicked: func() { persistFormConfig(true) }},
+			}},
 			Composite{Layout: HBox{}, Children: []Widget{
 				PushButton{AssignTo: &selectButton, Text: "📂 選取多個錄音檔", OnClicked: selectFiles},
 				PushButton{AssignTo: &clearButton, Text: "清除清單", Enabled: false, OnClicked: clearQueue},
@@ -349,6 +364,7 @@ func main() {
 		log.Fatal(err)
 	}
 	appendLog("✅ 工具已啟動。已預讀本機共用設定；檔案處理與 SHA-256 計算都在本機執行，不經 Render。")
+	appendLog(configLoadNote)
 	if config.TelegramToken == "" || config.TelegramChatID == "" || config.TopicID == 0 {
 		appendLog("ℹ️ 首次直傳 Telegram 需補填 Bot Token、Chat ID 與 Topic ID，儲存一次後會自動預讀。")
 	}
