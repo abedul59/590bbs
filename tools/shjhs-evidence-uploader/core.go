@@ -142,6 +142,25 @@ func makeQueueItem(path string) (*QueueItem, error) {
 	}, nil
 }
 
+func recordingFilesInDirectory(directory string) ([]string, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{
+		".mp3": true, ".wav": true, ".m4a": true, ".aac": true,
+		".ogg": true, ".flac": true, ".amr": true, ".wma": true,
+		".3gp": true, ".3gpp": true,
+	}
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && allowed[strings.ToLower(filepath.Ext(entry.Name()))] {
+			paths = append(paths, filepath.Join(directory, entry.Name()))
+		}
+	}
+	return paths, nil
+}
+
 func sortQueue(items []*QueueItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].RecordingAt.Equal(items[j].RecordingAt) {

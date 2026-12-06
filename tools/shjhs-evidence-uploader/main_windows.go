@@ -67,6 +67,8 @@ var (
 	statusLabel        *walk.Label
 	logBox             *walk.TextEdit
 	selectButton       *walk.PushButton
+	folderButton       *walk.PushButton
+	singleButton       *walk.PushButton
 	uploadButton       *walk.PushButton
 	clearButton        *walk.PushButton
 	cancelButton       *walk.PushButton
@@ -75,6 +77,7 @@ var (
 	configLoadNote     string
 	telegramAPIURL     = defaultTelegramAPIURL
 	cancelUpload       context.CancelFunc
+	lastSelectedDir    string
 )
 
 func applicationDirectory() string {
@@ -129,6 +132,8 @@ func persistFormConfig(showMessage bool) (AppConfig, bool) {
 
 func setBusy(busy bool) {
 	selectButton.SetEnabled(!busy)
+	folderButton.SetEnabled(!busy)
+	singleButton.SetEnabled(!busy)
 	uploadButton.SetEnabled(!busy && len(model.items) > 0)
 	clearButton.SetEnabled(!busy && len(model.items) > 0)
 	cancelButton.SetEnabled(busy)
@@ -153,20 +158,63 @@ func selectFiles() {
 	dialog := new(walk.FileDialog)
 	dialog.Title = "選擇 SHJHS 錄音證據（可多選）"
 	dialog.Filter = "錄音檔 (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.amr;*.wma;*.3gp;*.3gpp)|*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.amr;*.wma;*.3gp;*.3gpp|所有檔案 (*.*)|*.*"
+	dialog.InitialDirPath = lastSelectedDir
 	ok, err := dialog.ShowOpenMultiple(mainWindow)
 	if err != nil {
-		walk.MsgBox(mainWindow, "選取失敗", err.Error(), walk.MsgBoxIconError)
+		walk.MsgBox(mainWindow, "選取失敗", err.Error()+"\n如果 Windows 不支援此位置的多選，請改按「選取整個資料夾」。", walk.MsgBoxIconError)
 		return
 	}
 	if !ok || len(dialog.FilePaths) == 0 {
 		return
 	}
+	addFiles(dialog.FilePaths)
+}
+
+func selectSingleFile() {
+	dialog := new(walk.FileDialog)
+	dialog.Title = "加入一個 SHJHS 錄音檔"
+	dialog.Filter = "錄音檔 (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.amr;*.wma;*.3gp;*.3gpp)|*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.amr;*.wma;*.3gp;*.3gpp|所有檔案 (*.*)|*.*"
+	dialog.InitialDirPath = lastSelectedDir
+	ok, err := dialog.ShowOpen(mainWindow)
+	if err != nil {
+		walk.MsgBox(mainWindow, "選取失敗", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if ok && dialog.FilePath != "" {
+		addFiles([]string{dialog.FilePath})
+	}
+}
+
+func selectFolder() {
+	dialog := &walk.FileDialog{Title: "選擇存放 SHJHS 錄音檔的資料夾", InitialDirPath: lastSelectedDir}
+	ok, err := dialog.ShowBrowseFolder(mainWindow)
+	if err != nil {
+		walk.MsgBox(mainWindow, "選取資料夾失敗", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if !ok || dialog.FilePath == "" {
+		return
+	}
+	paths, err := recordingFilesInDirectory(dialog.FilePath)
+	if err != nil {
+		walk.MsgBox(mainWindow, "讀取資料夾失敗", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if len(paths) == 0 {
+		walk.MsgBox(mainWindow, "找不到錄音檔", "此資料夾沒有支援的錄音檔；請選取存放錄音檔的資料夾。", walk.MsgBoxIconInformation)
+		return
+	}
+	lastSelectedDir = dialog.FilePath
+	addFiles(paths)
+}
+
+func addFiles(paths []string) {
 	existing := map[string]bool{}
 	for _, item := range model.items {
 		existing[strings.ToLower(item.Path)] = true
 	}
 	added := 0
-	for _, path := range dialog.FilePaths {
+	for _, path := range paths {
 		if existing[strings.ToLower(path)] {
 			continue
 		}
@@ -177,12 +225,17 @@ func selectFiles() {
 		}
 		model.items = append(model.items, item)
 		existing[strings.ToLower(path)] = true
+		lastSelectedDir = filepath.Dir(path)
 		added++
 	}
 	sortQueue(model.items)
 	refreshQueue()
 	appendLog(fmt.Sprintf("📂 新增 %d 個檔案；已依錄音日期排序。", added))
-	for _, item := range model.items {
+	for index, item := range model.items {
+		if index == 10 {
+			appendLog(fmt.Sprintf("  其餘 %d 個檔案已加入清單。", len(model.items)-10))
+			break
+		}
 		appendLog(fmt.Sprintf("  %s → %s（%s）", item.Name, recordingDate(item), item.DateSource))
 	}
 }
@@ -338,7 +391,9 @@ func main() {
 				PushButton{Text: "💾 儲存共用設定", OnClicked: func() { persistFormConfig(true) }},
 			}},
 			Composite{Layout: HBox{}, Children: []Widget{
-				PushButton{AssignTo: &selectButton, Text: "📂 選取多個錄音檔", OnClicked: selectFiles},
+				PushButton{AssignTo: &folderButton, Text: "📁 加入整個資料夾", OnClicked: selectFolder},
+				PushButton{AssignTo: &selectButton, Text: "📂 多選檔案", OnClicked: selectFiles},
+				PushButton{AssignTo: &singleButton, Text: "＋ 加入單檔", OnClicked: selectSingleFile},
 				PushButton{AssignTo: &clearButton, Text: "清除清單", Enabled: false, OnClicked: clearQueue},
 				HSpacer{},
 				PushButton{AssignTo: &uploadButton, Text: "🚀 自動分日期並全部上傳", Enabled: false, OnClicked: beginUpload},

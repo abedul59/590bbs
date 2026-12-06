@@ -65,6 +65,25 @@ func TestUploadFileName(t *testing.T) {
 	}
 }
 
+func TestRecordingFilesInDirectory(t *testing.T) {
+	directory := t.TempDir()
+	for _, name := range []string{"聲音 258.3gpp", "REC_20261123.MP3", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("sample"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(directory, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	files, err := recordingFilesInDirectory(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || filepath.Base(files[0]) != "REC_20261123.MP3" || filepath.Base(files[1]) != "聲音 258.3gpp" {
+		t.Fatalf("unexpected recording files: %v", files)
+	}
+}
+
 func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	var inserted EvidenceRecord
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
