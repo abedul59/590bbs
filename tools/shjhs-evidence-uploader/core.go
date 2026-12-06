@@ -57,6 +57,12 @@ type UploadResult struct {
 	MessageID    int64  `json:"message_id"`
 }
 
+type TelegramChatInfo struct {
+	BotUsername string
+	ChatTitle   string
+	ChatID      int64
+}
+
 type EvidenceRecord struct {
 	LogDate     string `json:"log_date"`
 	Title       string `json:"title"`
@@ -345,6 +351,66 @@ func (client *APIClient) httpClient() *http.Client {
 		return client.HTTPClient
 	}
 	return &http.Client{Timeout: 2 * time.Hour}
+}
+
+func (client *APIClient) telegramGet(ctx context.Context, method, query string, result any) error {
+	apiURL := client.Config.TelegramAPIURL
+	if apiURL == "" {
+		apiURL = defaultTelegramAPIURL
+	}
+	base, err := normalizeBaseURL(apiURL)
+	if err != nil {
+		return err
+	}
+	target := base + "/bot" + client.Config.TelegramToken + "/" + method + query
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("Telegram 連線失敗：%s", strings.ReplaceAll(err.Error(), client.Config.TelegramToken, "[已隱藏]"))
+	}
+	defer response.Body.Close()
+	var payload struct {
+		OK          bool            `json:"ok"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload); err != nil {
+		return fmt.Errorf("Telegram %s 回應無法解析（HTTP %d）：%w", method, response.StatusCode, err)
+	}
+	if response.StatusCode >= 300 || !payload.OK {
+		message := payload.Description
+		if message == "" {
+			message = fmt.Sprintf("HTTP %d", response.StatusCode)
+		}
+		return errors.New(strings.ReplaceAll(message, client.Config.TelegramToken, "[已隱藏]"))
+	}
+	return json.Unmarshal(payload.Result, result)
+}
+
+func (client *APIClient) checkTelegramChat(ctx context.Context) (TelegramChatInfo, error) {
+	var bot struct {
+		Username string `json:"username"`
+	}
+	if err := client.telegramGet(ctx, "getMe", "", &bot); err != nil {
+		return TelegramChatInfo{}, fmt.Errorf("無法驗證 Telegram Bot Token：%w", err)
+	}
+	info := TelegramChatInfo{BotUsername: bot.Username}
+	var chat struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+	}
+	query := "?chat_id=" + url.QueryEscape(client.Config.TelegramChatID)
+	if err := client.telegramGet(ctx, "getChat", query, &chat); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "chat not found") {
+			return info, fmt.Errorf("Bot @%s 找不到群組 %s；請核對 Chat ID，並確認此 Token 對應的機器人已加入該群組", bot.Username, client.Config.TelegramChatID)
+		}
+		return info, fmt.Errorf("Bot @%s 無法讀取群組 %s：%w", bot.Username, client.Config.TelegramChatID, err)
+	}
+	info.ChatID, info.ChatTitle = chat.ID, chat.Title
+	return info, nil
 }
 
 func (client *APIClient) evidenceByHash(ctx context.Context, hash string) (bool, error) {
