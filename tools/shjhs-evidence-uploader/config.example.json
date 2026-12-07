@@ -3,5 +3,5 @@
   "supabase_key": "YOUR_SUPABASE_ANON_KEY",
   "telegram_bot_token": "YOUR_BOT_TOKEN",
   "telegram_chat_id": "-100YOUR_SUPERGROUP_ID",
-  "topic_id": 0
+  "topic_id": 1
 }
