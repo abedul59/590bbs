@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -82,7 +83,10 @@ type existingEvidence struct {
 	FileName string `json:"file_name"`
 }
 
-const playableTitleSuffix = " [可播放]"
+const (
+	playableTitleSuffix       = " [可播放音訊]"
+	legacyPlayableTitleSuffix = " [可播放]"
+)
 
 var filenameDatePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(20\d{2})[-_.年]?(0[1-9]|1[0-2])[-_.月]?(0[1-9]|[12]\d|3[01])(?:日)?[T _.-]?([01]\d|2[0-3])?[:_.-]?([0-5]\d)?[:_.-]?([0-5]\d)?`),
@@ -577,6 +581,16 @@ func telegramMessageLink(chatID string, response telegramSendResponse) string {
 	return ""
 }
 
+func telegramAudioTitle(name string, index, total int) string {
+	suffix := fmt.Sprintf("（%d/%d）", index, total)
+	base := []rune(strings.TrimSuffix(name, filepath.Ext(name)))
+	limit := 64 - len([]rune(suffix))
+	if len(base) > limit {
+		base = base[:limit]
+	}
+	return string(base) + suffix
+}
+
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
 	if item.Size > telegramPartSize {
 		return client.uploadPlayableEvidence(ctx, item, progress)
@@ -626,13 +640,13 @@ func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *Queue
 			return UploadResult{}, err
 		}
 		name := fmt.Sprintf("%s.listen%03dof%03d.mp3", strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName)), index+1, len(segments))
-		caption := fmt.Sprintf("原檔：%s\n可直接播放：第 %d/%d 段\n原檔 SHA-256：%s", item.Name, index+1, len(segments), item.Hash)
+		caption := fmt.Sprintf("原檔：%s\n音訊檔名：%s\n可直接播放：第 %d/%d 段\n原檔 SHA-256：%s", item.Name, name, index+1, len(segments), item.Hash)
 		start := completed
 		result, uploadErr := client.sendTelegramPart(ctx, file, apiURL, name, caption, 0, segment.Size, total, func(read, _ int64) {
 			if progress != nil {
 				progress(start+read, uploadTotal)
 			}
-		}, "sendAudio", "audio")
+		}, "sendAudio", "audio", telegramAudioTitle(item.Name, index+1, len(segments)))
 		_ = file.Close()
 		if uploadErr != nil {
 			return UploadResult{}, fmt.Errorf("第 %d/%d 段可播放錄音上傳失敗：%w", index+1, len(segments), uploadErr)
@@ -698,7 +712,7 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 			name = fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
 			caption = fmt.Sprintf("原檔：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載所有分段後依序合併。", item.Name, index+1, parts, item.Hash)
 		}
-		result, err := client.sendTelegramPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress, "sendDocument", "document")
+		result, err := client.sendTelegramPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress, "sendDocument", "document", "")
 		if err != nil {
 			return UploadResult{}, fmt.Errorf("第 %d/%d 段上傳失敗：%w", index+1, parts, err)
 		}
@@ -707,7 +721,7 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 	return (*uploaded)[0], nil
 }
 
-func (client *APIClient) sendTelegramPart(ctx context.Context, file *os.File, apiURL, name, caption string, offset, length, total int64, progress func(int64, int64), method, fileField string) (UploadResult, error) {
+func (client *APIClient) sendTelegramPart(ctx context.Context, file *os.File, apiURL, name, caption string, offset, length, total int64, progress func(int64, int64), method, fileField, audioTitle string) (UploadResult, error) {
 	var header bytes.Buffer
 	multipartWriter := multipart.NewWriter(&header)
 	if err := multipartWriter.WriteField("chat_id", client.Config.TelegramChatID); err != nil {
@@ -725,8 +739,22 @@ func (client *APIClient) sendTelegramPart(ctx context.Context, file *os.File, ap
 			return UploadResult{}, err
 		}
 	}
-	if _, err := multipartWriter.CreateFormFile(fileField, name); err != nil {
-		return UploadResult{}, err
+	if audioTitle != "" {
+		if err := multipartWriter.WriteField("title", audioTitle); err != nil {
+			return UploadResult{}, err
+		}
+	}
+	var partErr error
+	if method == "sendAudio" {
+		header := make(textproto.MIMEHeader)
+		header.Set("Content-Disposition", multipart.FileContentDisposition(fileField, name))
+		header.Set("Content-Type", "audio/mpeg")
+		_, partErr = multipartWriter.CreatePart(header)
+	} else {
+		_, partErr = multipartWriter.CreateFormFile(fileField, name)
+	}
+	if partErr != nil {
+		return UploadResult{}, partErr
 	}
 	footer := []byte("\r\n--" + multipartWriter.Boundary() + "--\r\n")
 	wrapped := &progressReader{reader: io.NewSectionReader(file, offset, length), total: length, callback: func(read, _ int64) {
@@ -791,7 +819,7 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 				return errors.New("既有錄音缺少資料庫 ID，無法更新可播放連結")
 			}
 			item.ExistingID = existing.ID
-			item.ExistingTitle = existing.Title
+			item.ExistingTitle = strings.TrimSuffix(existing.Title, legacyPlayableTitleSuffix)
 			item.SkipArchive = true
 		}
 

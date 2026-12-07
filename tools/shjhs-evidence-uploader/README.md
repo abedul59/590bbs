@@ -39,7 +39,9 @@ Telegram 公開 Bot API 的單檔限制約 50 MB。大型錄音的可播放檔�
 
 新版 Windows ZIP 內含 `ffmpeg.exe` 和授權文件，請與 `SHJHS_Evidence_Uploader.exe` 放在同一資料夾。FFmpeg Windows 建置來源：[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)，FFmpeg 原始碼：[FFmpeg](https://ffmpeg.org/download.html)。舊版已上傳的 `.part` 檔不會自動變成可播放音訊。
 
-若要更新舊版已上傳的大型錄音，請選取電腦上的**原始錄音檔**，勾選「更新已存在的大型錄音為可播放 MP3」，再按上傳。工具會辨識相同 SHA-256 的既有資料，新增可播放 MP3 訊息並將原本的網站索引連結改指向第一段 MP3；Telegram 上既有的無損分段會保留，且不會重傳。已標記為可播放的資料會略過，避免重複轉檔。這個選項預設關閉。
+若要更新舊版已上傳的大型錄音，請選取電腦上的**原始錄音檔**，勾選「更新已存在的大型錄音為可播放 MP3」，再按上傳。工具會辨識相同 SHA-256 的既有資料，新增可播放 MP3 訊息並將原本的網站索引連結改指向第一段 MP3；Telegram 上既有的無損分段會保留，且不會重傳。本版已更新過的資料會略過，避免重複轉檔。這個選項預設關閉。
+
+新版 MP3 會清除原始錄音內嵌的舊標題，並明確以目前檔名與段號設定 Telegram 音訊標題。若先前 MP3 的標題或下載名稱錯誤，也可勾選上述選項並重新選取本機原始檔，讓網站索引改連到修正後的新音訊；舊 Telegram 訊息不會被刪除。
 
 Windows 使用者可直接執行同套件中的 `SHJHS_Evidence_Merger.exe`：選擇分段下載資料夾，程式會自動分組、檢查缺段、合併至 `merged` 子資料夾，並顯示 SHA-256。詳見 `merger/README.md`。
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -35,7 +36,7 @@ func TestSendPlayableAudioUsesTelegramPlayer(t *testing.T) {
 		}
 		content, _ := io.ReadAll(file)
 		_ = file.Close()
-		if header.Filename != "recording.listen001of002.mp3" || string(content) != "fake-mp3" || !strings.Contains(request.FormValue("caption"), "可直接播放") {
+		if header.Filename != "2026-07-28_110502_聲音_123[1].listen001of002.mp3" || header.Header.Get("Content-Type") != "audio/mpeg" || string(content) != "fake-mp3" || !strings.Contains(request.FormValue("caption"), "可直接播放") || request.FormValue("title") != "聲音_123[1]（1/2）" {
 			http.Error(writer, "wrong audio upload", http.StatusBadRequest)
 			return
 		}
@@ -53,9 +54,46 @@ func TestSendPlayableAudioUsesTelegramPlayer(t *testing.T) {
 	}
 	defer file.Close()
 	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", TopicID: 1}, HTTPClient: server.Client()}
-	result, err := client.sendTelegramPart(context.Background(), file, server.URL, "recording.listen001of002.mp3", "可直接播放：第 1/2 段", 0, 8, 8, nil, "sendAudio", "audio")
+	result, err := client.sendTelegramPart(context.Background(), file, server.URL, "2026-07-28_110502_聲音_123[1].listen001of002.mp3", "可直接播放：第 1/2 段", 0, 8, 8, nil, "sendAudio", "audio", "聲音_123[1]（1/2）")
 	if err != nil || result.MessageID != 99 {
 		t.Fatalf("sendAudio = %+v, %v", result, err)
+	}
+}
+
+func TestAudioTitleUsesOriginalFileName(t *testing.T) {
+	if got := telegramAudioTitle("聲音_123[1].3gpp", 8, 8); got != "聲音_123[1]（8/8）" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := telegramAudioTitle(strings.Repeat("聲", 100)+".3gpp", 1, 4); len([]rune(got)) > 64 || !strings.HasSuffix(got, "（1/4）") {
+		t.Fatalf("title exceeded Telegram limit: %q", got)
+	}
+}
+
+func TestFFmpegDoesNotCopyStaleSourceTitle(t *testing.T) {
+	ffmpeg, err := ffmpegBinary()
+	if err != nil {
+		t.Skip("FFmpeg is not installed in this test environment")
+	}
+	source := filepath.Join(t.TempDir(), "new-name.m4a")
+	command := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=OLD_FILE_39", "-c:a", "aac", source)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("create tagged fixture: %s: %v", output, err)
+	}
+	sourceData, err := os.ReadFile(source)
+	if err != nil || !bytes.Contains(sourceData, []byte("OLD_FILE_39")) {
+		t.Fatalf("source fixture is missing the stale title: %v", err)
+	}
+	directory, segments, err := createPlayableSegmentsWithDuration(context.Background(), source, telegramPartSize, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(directory)
+	data, err := os.ReadFile(segments[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("OLD_FILE_39")) {
+		t.Fatal("old embedded recording title was copied into playable MP3")
 	}
 }
 
@@ -176,7 +214,7 @@ func TestExistingOriginalRecordingUpgradesWithoutReuploadingRawParts(t *testing.
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/rest/v1/evidence_logs":
-			_, _ = writer.Write([]byte(`[{"id":"old-row","title":"錄音 117","file_name":"錄音 117.3gpp"}]`))
+			_, _ = writer.Write([]byte(`[{"id":"old-row","title":"錄音 117 [可播放]","file_name":"錄音 117.3gpp"}]`))
 		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendAudio":
 			audioCount++
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":101,"chat":{"id":-1001234567890}}}`))
