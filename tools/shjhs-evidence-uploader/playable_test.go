@@ -123,7 +123,7 @@ func TestFFmpegProducesIndependentlyPlayableSegments(t *testing.T) {
 	}
 }
 
-func TestRecordingUploadsOnlyPlayableAudio(t *testing.T) {
+func TestRecordingUploadsPlayableMP3AndRecoverableOriginal(t *testing.T) {
 	ffmpeg, err := ffmpegBinary()
 	if err != nil {
 		t.Skip("FFmpeg is not installed in this test environment")
@@ -147,7 +147,7 @@ func TestRecordingUploadsOnlyPlayableAudio(t *testing.T) {
 		switch request.URL.Path {
 		case "/bot123:test-token/sendAudio":
 			file, header, err := request.FormFile("audio")
-			if err != nil || !strings.HasSuffix(header.Filename, ".mp3") {
+			if err != nil || header.Filename != "2026-07-28_110502_recording_01-01.mp3" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-07-28") {
 				http.Error(writer, "not playable audio", http.StatusBadRequest)
 				return
 			}
@@ -156,21 +156,41 @@ func TestRecordingUploadsOnlyPlayableAudio(t *testing.T) {
 			audioCount++
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":100,"chat":{"id":-1001234567890}}}`))
 		case "/bot123:test-token/sendDocument":
+			file, header, err := request.FormFile("document")
+			if err != nil || header.Filename != "2026-07-28_110502_recording.wav.part001of001" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-07-28") {
+				http.Error(writer, "wrong original backup", http.StatusBadRequest)
+				return
+			}
+			content, _ := io.ReadAll(file)
+			_ = file.Close()
+			original, _ := os.ReadFile(source)
+			if !bytes.Equal(content, original) {
+				http.Error(writer, "original bytes changed", http.StatusBadRequest)
+				return
+			}
 			originalCount++
-			http.Error(writer, "raw documents must not be uploaded", http.StatusBadRequest)
+			if originalCount == 1 {
+				writer.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = writer.Write([]byte(`{"ok":false,"description":"temporary failure"}`))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":200,"chat":{"id":-1001234567890}}}`))
 		default:
 			http.NotFound(writer, request)
 		}
 	}))
 	defer server.Close()
-	item := &QueueItem{Path: source, Name: "recording.wav", Size: info.Size(), Hash: "original-hash"}
+	item := &QueueItem{Path: source, Name: "recording.wav", Size: info.Size(), Hash: "original-hash", RecordingAt: time.Date(2026, 7, 28, 11, 5, 2, 0, time.Local)}
 	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", TopicID: 1}, HTTPClient: server.Client()}
+	if _, err := client.uploadEvidence(context.Background(), item, nil); err == nil {
+		t.Fatal("missing original backup must prevent completion")
+	}
 	result, err := client.uploadEvidence(context.Background(), item, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if audioCount != 1 || originalCount != 0 || len(item.UploadedParts) != 1 || item.PlayableCount != 1 || !strings.HasSuffix(item.PlayableName, ".mp3") || result.MessageID != 100 {
-		t.Fatalf("expected one independent MP3 only: audio=%d original=%d playable=%d count=%d name=%s result=%+v", audioCount, originalCount, len(item.UploadedParts), item.PlayableCount, item.PlayableName, result)
+	if audioCount != 1 || originalCount != 2 || len(item.UploadedParts) != 1 || len(item.ArchiveParts) != 1 || item.PlayableCount != 1 || item.ArchiveCount != 1 || result.MessageID != 100 {
+		t.Fatalf("expected MP3 and exact original: audio=%d original=%d playable=%d archive=%d result=%+v", audioCount, originalCount, len(item.UploadedParts), len(item.ArchiveParts), result)
 	}
 }
 
@@ -223,7 +243,65 @@ func TestExistingOriginalRecordingUpgradesWithoutReuploadingRawParts(t *testing.
 	if err := client.processItem(context.Background(), item, nil); err != nil {
 		t.Fatal(err)
 	}
-	if item.Status != "已更新可播放版" || audioCount != 1 || rawCount != 0 || patchCount != 1 || updated.Title != "錄音 117"+playableTitleSuffix || !strings.HasSuffix(updated.FileName, ".listen001of001.mp3") || updated.MessageID != 101 || updated.TelegramURL != "https://t.me/c/1234567890/101" {
+	if item.Status != "已補齊雙格式" || audioCount != 1 || rawCount != 0 || patchCount != 1 || updated.Title != "錄音 117 [MP3 1段／原檔 2段]" || !strings.HasSuffix(updated.FileName, "_01-01.mp3") || updated.MessageID != 101 || updated.TelegramURL != "https://t.me/c/1234567890/101" {
 		t.Fatalf("existing recording upgrade failed: status=%s audio=%d raw=%d patch=%d row=%+v", item.Status, audioCount, rawCount, patchCount, updated)
+	}
+}
+
+func TestMP3OnlyRecordGetsShortNamedMP3AndOriginalBackup(t *testing.T) {
+	ffmpeg, err := ffmpegBinary()
+	if err != nil {
+		t.Skip("FFmpeg is not installed in this test environment")
+	}
+	source := filepath.Join(t.TempDir(), "聲音_123[1].3gpp")
+	if output, err := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5", "-c:a", "aac", "-f", "3gp", source).CombinedOutput(); err != nil {
+		t.Fatalf("create fixture: %s: %v", output, err)
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audioCount, rawCount int
+	var updated EvidenceRecord
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/rest/v1/evidence_logs":
+			_, _ = writer.Write([]byte(`[{"id":"mp3-only","title":"聲音_123[1] [可播放 MP3]","file_name":"2026-07-28_110502_聲音_123[1].listen001of008.mp3","telegram_url":"https://t.me/c/1234567890/101","message_id":101}]`))
+		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendAudio":
+			audioCount++
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":102,"chat":{"id":-1001234567890}}}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendDocument":
+			rawCount++
+			file, header, err := request.FormFile("document")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			content, _ := io.ReadAll(file)
+			_ = file.Close()
+			original, _ := os.ReadFile(source)
+			if header.Filename != "2026-07-28_110502_聲音_123[1].3gpp.part001of001" || !bytes.Equal(content, original) {
+				t.Errorf("wrong raw part: %s", header.Filename)
+			}
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":201,"chat":{"id":-1001234567890}}}`))
+		case request.Method == http.MethodPatch && request.URL.Path == "/rest/v1/evidence_logs":
+			if err := json.NewDecoder(request.Body).Decode(&updated); err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = writer.Write([]byte(`[{"id":"mp3-only"}]`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	item := &QueueItem{Path: source, Name: "聲音_123[1].3gpp", Size: info.Size(), Hash: "source-hash", RecordingAt: time.Date(2026, 7, 28, 11, 5, 2, 0, time.Local)}
+	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", SupabaseURL: server.URL, SupabaseKey: "test", TopicID: 1}, HTTPClient: server.Client(), UpgradeExisting: true}
+	if err := client.processItem(context.Background(), item, nil); err != nil {
+		t.Fatal(err)
+	}
+	if audioCount != 1 || rawCount != 1 || item.Status != "已補齊雙格式" || updated.Title != "聲音_123[1] [MP3 1段／原檔 1段]" || updated.TelegramURL != "https://t.me/c/1234567890/102" || updated.MessageID != 102 || updated.FileName != "2026-07-28_110502_聲音_123[1]_01-01.mp3" {
+		t.Fatalf("MP3-only backfill failed: audio=%d raw=%d status=%s row=%+v", audioCount, rawCount, item.Status, updated)
 	}
 }

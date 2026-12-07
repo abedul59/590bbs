@@ -115,10 +115,12 @@
         <li v-for="item in evidenceList" :key="item.id" class="rounded-lg border border-gray-200 bg-gray-50 p-3">
           <div class="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
             <div class="min-w-0">
+              <p class="mb-1 text-sm font-bold text-indigo-800">錄音日期：{{ item.log_date }}</p>
               <p class="break-all font-bold text-gray-800">{{ item.title || item.file_name }}</p>
               <p class="mt-1 text-xs font-semibold" :class="audioInfo(item).playable ? 'text-emerald-700' : 'text-amber-700'">{{ audioInfo(item).label }}</p>
+              <p v-if="audioInfo(item).backup" class="mt-1 text-xs font-semibold text-sky-700">{{ audioInfo(item).backup }}</p>
               <p v-if="item.file_name" class="mt-1 break-all text-xs text-gray-600">{{ audioInfo(item).playable ? 'Telegram MP3 檔名' : '索引檔名' }}：{{ item.file_name }}</p>
-              <p v-if="audioInfo(item).playable" class="mt-1 text-xs text-gray-500">每段均可獨立播放與下載，不需要合併。此索引連至第 1 段；其餘段落請在同一 Telegram 群組查看。</p>
+              <p v-if="audioInfo(item).playable" class="mt-1 text-xs text-gray-500">MP3 每段可獨立播放與下載；索引連至第 1 段。其餘 MP3 及原始檔備份分段請在同一 Telegram 群組查看。</p>
               <code v-if="item.file_hash" class="mt-1 block break-all text-xs text-gray-500">原始檔 SHA-256：{{ item.file_hash }}</code>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
@@ -172,10 +174,13 @@ const backupInput = ref(null)
 const audioInfo = (item) => {
   const name = String(item.file_name || '')
   const title = String(item.title || '')
-  const match = name.match(/\.listen\d+of(\d+)\.mp3$/i)
-  if (match) return { playable: true, label: `可直接播放的 MP3・共 ${Number(match[1])} 段・索引連至第 1 段` }
-  if (/\[可播放(?:音訊| MP3)?\]$/.test(title) || /\.mp3$/i.test(name)) return { playable: true, label: '可直接播放的 MP3・舊索引未記錄段數' }
-  return { playable: false, label: '舊版原始檔索引・可能是 3GPP 或需合併的分段' }
+  const dual = title.match(/\[MP3 (\d+)段／原檔 (\d+)段\]$/)
+  if (dual) return { playable: true, label: `可直接播放的 MP3・共 ${Number(dual[1])} 段`, backup: `原始檔備份・共 ${Number(dual[2])} 段，可用合併工具還原` }
+  const match = name.match(/(?:\.listen\d+of|_\d+-)(\d+)\.mp3$/i)
+  if (match || /\[可播放 MP3\]$/.test(title)) return { playable: true, label: `可直接播放的 MP3・共 ${match ? Number(match[1]) : '未知'} 段`, backup: '此舊版索引尚無原始檔備份；可用新版工具補傳' }
+  if (/\[可播放(?:音訊)?\]$/.test(title)) return { playable: true, label: '可直接播放的 MP3・舊索引未記錄段數', backup: '舊版原始檔備份訊息仍在 Telegram 群組' }
+  if (/\.mp3$/i.test(name)) return { playable: true, label: 'MP3 音訊・舊索引未記錄段數', backup: '' }
+  return { playable: false, label: '舊版原始檔索引・可能是 3GPP 或需合併的分段', backup: '' }
 }
 
 const calendarDays = computed(() => {

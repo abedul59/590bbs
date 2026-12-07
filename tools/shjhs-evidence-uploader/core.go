@@ -51,8 +51,11 @@ type QueueItem struct {
 	TelegramURL   string
 	UploadedName  string
 	UploadedParts []UploadResult
+	ArchiveParts  []UploadResult
 	PlayableName  string
 	PlayableCount int
+	ArchiveCount  int
+	SkipArchive   bool
 	ExistingID    string
 	ExistingTitle string
 }
@@ -88,6 +91,8 @@ const (
 	previousPlayableTitleSuffix = " [可播放音訊]"
 	legacyPlayableTitleSuffix   = " [可播放]"
 )
+
+var dualFormatTitlePattern = regexp.MustCompile(` \[MP3 \d+段／原檔 \d+段\]$`)
 
 var filenameDatePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(20\d{2})[-_.年]?(0[1-9]|1[0-2])[-_.月]?(0[1-9]|[12]\d|3[01])(?:日)?[T _.-]?([01]\d|2[0-3])?[:_.-]?([0-5]\d)?[:_.-]?([0-5]\d)?`),
@@ -593,7 +598,41 @@ func telegramAudioTitle(name string, index, total int) string {
 }
 
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
-	return client.uploadPlayableEvidence(ctx, item, progress)
+	var mp3Total int64
+	playable, err := client.uploadPlayableEvidence(ctx, item, func(read, total int64) {
+		mp3Total = total
+		if progress != nil {
+			combined := total
+			if !item.SkipArchive {
+				combined += item.Size
+			}
+			progress(read, combined)
+		}
+	})
+	if err != nil {
+		return UploadResult{}, err
+	}
+	item.TelegramURL = playable.TelegramLink
+	if !item.SkipArchive {
+		item.Status = "上傳原始檔備份分段"
+		_, err = client.uploadEvidencePartsWithCheckpoint(ctx, item, func(read, _ int64) {
+			if progress != nil {
+				progress(mp3Total+read, mp3Total+item.Size)
+			}
+		}, telegramPartSize, &item.ArchiveParts)
+		if err != nil {
+			return UploadResult{}, fmt.Errorf("原始檔備份失敗：%w", err)
+		}
+	}
+	return playable, nil
+}
+
+func playableFileName(item *QueueItem, index, total int) string {
+	base := []rune(strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName)))
+	if len(base) > 70 {
+		base = base[:70]
+	}
+	return fmt.Sprintf("%s_%02d-%02d.mp3", string(base), index, total)
 }
 
 func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
@@ -635,11 +674,11 @@ func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *Queue
 		if err != nil {
 			return UploadResult{}, err
 		}
-		name := fmt.Sprintf("%s.listen%03dof%03d.mp3", strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName)), index+1, len(segments))
+		name := playableFileName(item, index+1, len(segments))
 		if index == 0 {
 			item.PlayableName = name
 		}
-		caption := fmt.Sprintf("原檔：%s\n音訊檔名：%s\n可直接播放：第 %d/%d 段\n原檔 SHA-256：%s", item.Name, name, index+1, len(segments), item.Hash)
+		caption := fmt.Sprintf("錄音日期：%s\n原檔：%s\n可直接播放 MP3：第 %d/%d 段\n原檔 SHA-256：%s", recordingDate(item), item.Name, index+1, len(segments), item.Hash)
 		start := completed
 		result, uploadErr := client.sendTelegramPart(ctx, file, apiURL, name, caption, 0, segment.Size, total, func(read, _ int64) {
 			if progress != nil {
@@ -682,6 +721,7 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 	if parts == 0 {
 		parts = 1
 	}
+	item.ArchiveCount = parts
 	if len(*uploaded) > parts {
 		return UploadResult{}, errors.New("已上傳分段數超過檔案分段數，請重新選取檔案")
 	}
@@ -694,12 +734,8 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 		if length > partSize {
 			length = partSize
 		}
-		name := item.UploadedName
-		caption := ""
-		if parts > 1 {
-			name = fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
-			caption = fmt.Sprintf("原檔：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載所有分段後依序合併。", item.Name, index+1, parts, item.Hash)
-		}
+		name := fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
+		caption := fmt.Sprintf("錄音日期：%s\n原始檔備份：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載全部分段，用合併工具還原原檔。", recordingDate(item), item.Name, index+1, parts, item.Hash)
 		result, err := client.sendTelegramPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress, "sendDocument", "document", "")
 		if err != nil {
 			return UploadResult{}, fmt.Errorf("第 %d/%d 段上傳失敗：%w", index+1, parts, err)
@@ -799,7 +835,7 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 			return err
 		}
 		if existing != nil {
-			if !client.UpgradeExisting || strings.HasSuffix(existing.Title, playableTitleSuffix) {
+			if !client.UpgradeExisting || dualFormatTitlePattern.MatchString(existing.Title) {
 				item.Status = "已存在，略過"
 				return nil
 			}
@@ -807,7 +843,10 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 				return errors.New("既有錄音缺少資料庫 ID，無法更新可播放連結")
 			}
 			item.ExistingID = existing.ID
-			item.ExistingTitle = strings.TrimSuffix(strings.TrimSuffix(existing.Title, legacyPlayableTitleSuffix), previousPlayableTitleSuffix)
+			item.ExistingTitle = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(existing.Title, legacyPlayableTitleSuffix), previousPlayableTitleSuffix), playableTitleSuffix)
+			if !strings.HasSuffix(existing.Title, playableTitleSuffix) {
+				item.SkipArchive = true
+			}
 		}
 
 		item.Status = "上傳 Telegram"
@@ -824,7 +863,13 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 	if item.ExistingTitle != "" {
 		title = item.ExistingTitle
 	}
-	title += playableTitleSuffix
+	if item.ArchiveCount == 0 {
+		item.ArchiveCount = int((item.Size + telegramPartSize - 1) / telegramPartSize)
+		if item.ArchiveCount == 0 {
+			item.ArchiveCount = 1
+		}
+	}
+	title += fmt.Sprintf(" [MP3 %d段／原檔 %d段]", item.PlayableCount, item.ArchiveCount)
 	record := EvidenceRecord{
 		LogDate: recordingDate(item), Title: title, FileName: item.PlayableName,
 		TelegramURL: item.TelegramURL, MessageID: item.MessageID, FileHash: item.Hash,
@@ -833,7 +878,7 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 		if err := client.updateEvidencePlayable(ctx, item.ExistingID, title, item.PlayableName, item.TelegramURL, item.MessageID); err != nil {
 			return err
 		}
-		item.Status = "已更新可播放版"
+		item.Status = "已補齊雙格式"
 	} else {
 		if err := client.insertEvidence(ctx, record); err != nil {
 			return err
