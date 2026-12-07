@@ -37,6 +37,8 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 
 Telegram 公開 Bot API 的單檔限制約 50 MB，因此工具使用 45 MiB 分段。分段檔名以 `.part001of003` 等尾碼標示順序，Telegram 的說明文字包含原檔名與 SHA-256。網站索引連到第一段；要還原原始錄音，需在 Telegram 下載全部分段並依序合併，例如在 Windows 命令提示字元執行 `copy /b 第一段+第二段+第三段 原始檔名.3gpp`。只有全部分段上傳成功才會寫入 Supabase 索引。
 
+Windows 使用者可直接執行同套件中的 `SHJHS_Evidence_Merger.exe`：選擇分段下載資料夾，程式會自動分組、檢查缺段、合併至 `merged` 子資料夾，並顯示 SHA-256。詳見 `merger/README.md`。
+
 ## 本機建置
 
 ```bash
