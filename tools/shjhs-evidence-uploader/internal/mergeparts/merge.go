@@ -1,4 +1,4 @@
-package main
+package mergeparts
 
 import (
 	"crypto/sha256"
@@ -18,19 +18,19 @@ var (
 	datePrefixPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}_\d{6}_(.+)$`)
 )
 
-type partGroup struct {
+type PartGroup struct {
 	Name       string
 	OutputName string
 	Parts      []string
 	Problem    error
 }
 
-func scanPartGroups(directory string) ([]partGroup, error) {
+func ScanPartGroups(directory string) ([]PartGroup, error) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil, err
 	}
-	groups := map[string]*partGroup{}
+	groups := map[string]*PartGroup{}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -48,7 +48,7 @@ func scanPartGroups(directory string) ([]partGroup, error) {
 			if original := datePrefixPattern.FindStringSubmatch(name); original != nil {
 				outputName = original[1]
 			}
-			group = &partGroup{Name: name, OutputName: outputName, Parts: make([]string, total)}
+			group = &PartGroup{Name: name, OutputName: outputName, Parts: make([]string, total)}
 			groups[name] = group
 		}
 		if index < 1 || total < 1 || total != len(group.Parts) || index > total {
@@ -61,7 +61,7 @@ func scanPartGroups(directory string) ([]partGroup, error) {
 		}
 		group.Parts[index-1] = filepath.Join(directory, entry.Name())
 	}
-	result := make([]partGroup, 0, len(groups))
+	result := make([]PartGroup, 0, len(groups))
 	for _, group := range groups {
 		if group.Problem == nil {
 			missing := make([]string, 0)
@@ -89,7 +89,7 @@ func scanPartGroups(directory string) ([]partGroup, error) {
 	return result, nil
 }
 
-func mergePartGroup(group partGroup, outputDirectory string, progress func(int64, int64)) (string, string, error) {
+func MergePartGroup(group PartGroup, outputDirectory string, progress func(int64, int64)) (string, string, error) {
 	if group.Problem != nil {
 		return "", "", group.Problem
 	}

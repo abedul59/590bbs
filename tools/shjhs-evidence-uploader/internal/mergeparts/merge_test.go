@@ -1,4 +1,4 @@
-package main
+package mergeparts
 
 import (
 	"bytes"
@@ -26,12 +26,12 @@ func TestScanAndMergeDownloadedParts(t *testing.T) {
 	writePart(t, directory, prefix+".part004of004", "jkl")
 	writePart(t, directory, prefix+".part002of004", "def")
 	writePart(t, directory, "notes.txt", "unrelated")
-	groups, err := scanPartGroups(directory)
+	groups, err := ScanPartGroups(directory)
 	if err != nil || len(groups) != 1 || groups[0].Problem != nil || groups[0].OutputName != "聲音 117.3gpp" {
 		t.Fatalf("scan = %+v, %v", groups, err)
 	}
 	var done, total int64
-	output, hash, err := mergePartGroup(groups[0], filepath.Join(directory, "merged"), func(read, size int64) { done, total = read, size })
+	output, hash, err := MergePartGroup(groups[0], filepath.Join(directory, "merged"), func(read, size int64) { done, total = read, size })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestScanAndMergeDownloadedParts(t *testing.T) {
 	if string(content) != "abcdefghijkl" || hash != hex.EncodeToString(expected[:]) || done != 12 || total != 12 {
 		t.Fatalf("merged content=%q hash=%s progress=%d/%d", content, hash, done, total)
 	}
-	if _, _, err := mergePartGroup(groups[0], filepath.Join(directory, "merged"), nil); err == nil {
+	if _, _, err := MergePartGroup(groups[0], filepath.Join(directory, "merged"), nil); err == nil {
 		t.Fatal("existing merged file was overwritten")
 	}
 }
@@ -54,7 +54,7 @@ func TestScanRejectsIncompleteAndInconsistentGroups(t *testing.T) {
 	writePart(t, directory, "recording.3gpp.part003of003", "third")
 	writePart(t, directory, "other.3gpp.part001of002", "first")
 	writePart(t, directory, "other.3gpp.part002of003", "wrong total")
-	groups, err := scanPartGroups(directory)
+	groups, err := ScanPartGroups(directory)
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("scan = %+v, %v", groups, err)
 	}
@@ -70,7 +70,7 @@ func TestDuplicateOriginalNamesKeepTimestamp(t *testing.T) {
 	directory := t.TempDir()
 	writePart(t, directory, "2026-07-20_115920_聲音 117.3gpp.part001of001", "a")
 	writePart(t, directory, "2026-07-21_115920_聲音 117.3gpp.part001of001", "b")
-	groups, err := scanPartGroups(directory)
+	groups, err := ScanPartGroups(directory)
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("scan = %+v, %v", groups, err)
 	}
@@ -96,11 +96,11 @@ func TestDatedThreeGPPPartsRestoreExactOriginal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	groups, err := scanPartGroups(directory)
+	groups, err := ScanPartGroups(directory)
 	if err != nil || len(groups) != 1 || groups[0].Problem != nil || groups[0].OutputName != "聲音_123[1].3gpp" {
 		t.Fatalf("scan dated parts: %+v, %v", groups, err)
 	}
-	output, hash, err := mergePartGroup(groups[0], filepath.Join(directory, "merged"), nil)
+	output, hash, err := MergePartGroup(groups[0], filepath.Join(directory, "merged"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

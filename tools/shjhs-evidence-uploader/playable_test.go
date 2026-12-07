@@ -157,7 +157,7 @@ func TestRecordingUploadsPlayableMP3AndRecoverableOriginal(t *testing.T) {
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":100,"chat":{"id":-1001234567890}}}`))
 		case "/bot123:test-token/sendDocument":
 			file, header, err := request.FormFile("document")
-			if err != nil || header.Filename != "2026-07-28_110502_recording.wav.part001of001" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-07-28") {
+			if err != nil || header.Filename != "2026-07-28_110502_recording.wav" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-07-28") {
 				http.Error(writer, "wrong original backup", http.StatusBadRequest)
 				return
 			}
@@ -281,7 +281,7 @@ func TestMP3OnlyRecordGetsShortNamedMP3AndOriginalBackup(t *testing.T) {
 			content, _ := io.ReadAll(file)
 			_ = file.Close()
 			original, _ := os.ReadFile(source)
-			if header.Filename != "2026-07-28_110502_聲音_123[1].3gpp.part001of001" || !bytes.Equal(content, original) {
+			if header.Filename != "2026-07-28_110502_聲音_123[1].3gpp" || !bytes.Equal(content, original) {
 				t.Errorf("wrong raw part: %s", header.Filename)
 			}
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":201,"chat":{"id":-1001234567890}}}`))
@@ -301,7 +301,7 @@ func TestMP3OnlyRecordGetsShortNamedMP3AndOriginalBackup(t *testing.T) {
 	if err := client.processItem(context.Background(), item, nil); err != nil {
 		t.Fatal(err)
 	}
-	if audioCount != 1 || rawCount != 1 || item.Status != "已補齊雙格式" || updated.Title != "聲音_123[1] [MP3 1段／原檔 1段]" || updated.TelegramURL != "https://t.me/c/1234567890/102" || updated.MessageID != 102 || updated.FileName != "2026-07-28_110502_聲音_123[1]_01-01.mp3" {
+	if audioCount != 1 || rawCount != 1 || item.Status != "已補齊雙格式" || updated.Title != "聲音_123[1] [MP3 1段／原檔直傳]" || updated.TelegramURL != "https://t.me/c/1234567890/102" || updated.MessageID != 102 || updated.FileName != "2026-07-28_110502_聲音_123[1]_01-01.mp3" {
 		t.Fatalf("MP3-only backfill failed: audio=%d raw=%d status=%s row=%+v", audioCount, rawCount, item.Status, updated)
 	}
 }

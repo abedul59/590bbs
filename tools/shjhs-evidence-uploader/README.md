@@ -15,7 +15,7 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 
 1. 計算本機 SHA-256。
 2. 查詢 `evidence_logs.file_hash`，相同檔案已存在時直接略過。
-3. 所有錄音由本機附帶的 `ffmpeg.exe` 轉為 MP3；較長錄音約每 30 分鐘一段。每段 MP3 都能單獨播放及下載，不需合併。同時把原始檔按位元組切成 `.part001of004` 等無損分段上傳；全部下載後可用附帶的合併程式還原原檔。全部在這台電腦處理，不經 Render。成功的段落在同一次選檔期間重試時不會重傳。
+3. 所有錄音由本機附帶的 `ffmpeg.exe` 轉為 MP3；較長錄音約每 30 分鐘一段。每段 MP3 都能單獨播放及下載，不需合併。原始檔在 45 MiB 以下時直接上傳、不切割；超過時按位元組切成 `.part001of004` 等無損分段。全部在這台電腦處理，不經 Render。成功的段落在同一次選檔期間重試時不會重傳。
 4. 兩種格式都上傳成功後，將第一段 MP3 的 Telegram 連結、訊息編號、MP3 檔名、原始檔 SHA-256、MP3／原始檔段數與自動判斷的 `log_date` 寫入 Supabase。
 5. 若 Telegram 已成功但 Supabase 暫時失敗，按一次上傳即可只重試資料庫寫入，不會重傳 Telegram。
 
@@ -35,7 +35,7 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 
 按「檢查 Telegram」可先確認 Token 對應的機器人名稱，以及它能否讀取設定的群組。批次上傳也會先執行此檢查，避免大型錄音傳到一半才發現 `chat not found`。若顯示 `chat not found`，請確認 `telegram_bot_token` 屬於已加入目標群組的那一個 Bot，並核對 `telegram_chat_id`。私人超級群組的訊息連結若是 `https://t.me/c/1234567890/99`，對應 Chat ID 為 `-1001234567890`；公開群組可填 `@群組名稱`。請勿把 Bot Token 貼到公開訊息或截圖。
 
-Telegram 公開 Bot API 的單檔限制約 50 MB。MP3 檔名以日期開頭，尾碼 `_01-08.mp3` 表示共 8 段中的第 1 段；每段都可獨立播放。原始檔分段保留原副檔名與日期，例如 `2026-07-28_110502_聲音_123[1].3gpp.part001of004`。合併程式依 `.part001of004` 編號串接全部分段，可還原與原始檔位元組完全相同的檔案，並顯示還原檔 SHA-256。請與 Telegram 訊息上的**原始檔** SHA-256 比對；此值不是 MP3 的雜湊值。網站索引連至第一段 MP3，其餘 MP3 和原始備份在同一 Telegram 群組。
+Telegram 公開 Bot API 的單檔限制約 50 MB，工具以 45 MiB 作為原始檔直傳門檻，為傳輸留餘裕。MP3 檔名以日期開頭，尾碼 `_01-08.mp3` 表示共 8 段中的第 1 段；每段都可獨立播放。小型原始檔以日期前綴直接上傳，例如 `2026-07-28_110502_聲音_123[1].3gpp`。大型原始檔才會分段，例如 `2026-07-28_110502_聲音_123[1].3gpp.part001of004`。同一套上傳工具提供「還原已下載的原始分段」按鈕：把全部 `.part` 下載至同一資料夾，選擇該資料夾，還原檔會存到 `merged` 子資料夾，並顯示 SHA-256。請與 Telegram 訊息上的**原始檔** SHA-256 比對；此值不是 MP3 的雜湊值。網站索引連至第一段 MP3，其餘 MP3 和原始備份在同一 Telegram 群組。
 
 新版 Windows ZIP 內含 `ffmpeg.exe` 和授權文件，請與 `SHJHS_Evidence_Uploader.exe` 放在同一資料夾。FFmpeg Windows 建置來源：[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)，FFmpeg 原始碼：[FFmpeg](https://ffmpeg.org/download.html)。舊版已上傳的 `.part` 檔不會自動變成可播放音訊。
 
@@ -43,7 +43,7 @@ Telegram 公開 Bot API 的單檔限制約 50 MB。MP3 檔名以日期開頭，�
 
 新版 MP3 會清除原始錄音內嵌的舊標題，並明確以目前檔名與段號設定 Telegram 音訊標題。
 
-新舊版上傳的 `.part` 原始分段均可用同套件中的 `SHJHS_Evidence_Merger.exe` 還原；MP3 不需要合併。詳見 `merger/README.md`。
+新舊版上傳的 `.part` 原始分段均可在同一套 `SHJHS_Evidence_Uploader.exe` 中還原；還原功能不需要 Telegram、Supabase 設定或網路連線。小型原始檔及 MP3 不需要合併。程式不修改分段，也不覆蓋已存在的還原檔；缺段時會顯示錯誤。
 
 ## 本機建置
 

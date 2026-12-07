@@ -35,7 +35,6 @@ jobs:
         run: |
           go install github.com/akavel/rsrc@latest
           & "$(go env GOPATH)\bin\rsrc.exe" -manifest app.exe.manifest -o rsrc_windows_amd64.syso
-          & "$(go env GOPATH)\bin\rsrc.exe" -manifest app.exe.manifest -o merger/rsrc_windows_amd64.syso
 
       - name: Bundle FFmpeg for local playable segments
         shell: pwsh
@@ -59,14 +58,15 @@ jobs:
       - name: Build GUI executable
         run: go build -trimpath -ldflags="-H windowsgui -s -w" -o SHJHS_Evidence_Uploader.exe .
 
-      - name: Build standalone merger executable
-        run: go build -trimpath -ldflags="-H windowsgui -s -w" -o merger/SHJHS_Evidence_Merger.exe ./merger
-
-      - name: Create portable package
+      - name: Create portable and source packages
         shell: pwsh
         run: |
           Compress-Archive -Path SHJHS_Evidence_Uploader.exe,ffmpeg.exe,FFMPEG_LICENSE.txt,config.example.json,README.md -DestinationPath SHJHS_Evidence_Uploader_Windows.zip -Force
-          Compress-Archive -Path merger/SHJHS_Evidence_Merger.exe,merger/README.md -DestinationPath merger/SHJHS_Evidence_Merger_Windows.zip -Force
+          $sourceRoot = Join-Path $env:RUNNER_TEMP "SHJHS_Evidence_Uploader_Source"
+          New-Item -ItemType Directory -Path (Join-Path $sourceRoot "internal/mergeparts") -Force | Out-Null
+          Copy-Item -Path @('*.go','go.mod','go.sum','app.exe.manifest','config.example.json','README.md') -Destination $sourceRoot
+          Copy-Item -Path internal/mergeparts/*.go -Destination (Join-Path $sourceRoot "internal/mergeparts")
+          Compress-Archive -Path $sourceRoot -DestinationPath SHJHS_Evidence_Uploader_Source.zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
@@ -74,9 +74,8 @@ jobs:
           path: |
             tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader.exe
             tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader_Windows.zip
+            tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader_Source.zip
             tools/shjhs-evidence-uploader/config.example.json
-            tools/shjhs-evidence-uploader/merger/SHJHS_Evidence_Merger.exe
-            tools/shjhs-evidence-uploader/merger/SHJHS_Evidence_Merger_Windows.zip
 
       - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/shjhs-uploader-v')
@@ -86,6 +85,5 @@ jobs:
           files: |
             tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader.exe
             tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader_Windows.zip
+            tools/shjhs-evidence-uploader/SHJHS_Evidence_Uploader_Source.zip
             tools/shjhs-evidence-uploader/config.example.json
-            tools/shjhs-evidence-uploader/merger/SHJHS_Evidence_Merger.exe
-            tools/shjhs-evidence-uploader/merger/SHJHS_Evidence_Merger_Windows.zip

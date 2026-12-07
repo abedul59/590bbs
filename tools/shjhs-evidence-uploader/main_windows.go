@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"shjhs-evidence-uploader/internal/mergeparts"
+
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
 )
@@ -74,6 +76,7 @@ var (
 	uploadButton       *walk.PushButton
 	clearButton        *walk.PushButton
 	cancelButton       *walk.PushButton
+	restoreButton      *walk.PushButton
 	model              = &queueModel{}
 	configPath         string
 	configLoadNote     string
@@ -141,6 +144,59 @@ func setBusy(busy bool) {
 	uploadButton.SetEnabled(!busy && len(model.items) > 0)
 	clearButton.SetEnabled(!busy && len(model.items) > 0)
 	cancelButton.SetEnabled(busy)
+	restoreButton.SetEnabled(!busy)
+}
+
+func restoreDownloadedParts() {
+	dialog := &walk.FileDialog{Title: "選擇已下載原始分段的資料夾", InitialDirPath: lastSelectedDir}
+	ok, err := dialog.ShowBrowseFolder(mainWindow)
+	if err != nil {
+		walk.MsgBox(mainWindow, "選取資料夾失敗", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if !ok || dialog.FilePath == "" {
+		return
+	}
+	groups, err := mergeparts.ScanPartGroups(dialog.FilePath)
+	if err != nil {
+		walk.MsgBox(mainWindow, "讀取分段失敗", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if len(groups) == 0 {
+		walk.MsgBox(mainWindow, "找不到分段", "此資料夾沒有 .part001of004 這類檔案。未切割的原始檔可直接下載，不需還原。", walk.MsgBoxIconInformation)
+		return
+	}
+	outputDirectory := filepath.Join(dialog.FilePath, "merged")
+	setBusy(true)
+	cancelButton.SetEnabled(false)
+	appendLog(fmt.Sprintf("📂 還原 %d 組原始檔分段；輸出至 %s", len(groups), outputDirectory))
+	go func() {
+		completed, failed := 0, 0
+		for _, group := range groups {
+			group := group
+			mainWindow.Synchronize(func() {
+				statusLabel.SetText("還原中：" + group.OutputName)
+				progressBar.SetValue(0)
+			})
+			path, hash, err := mergeparts.MergePartGroup(group, outputDirectory, func(done, total int64) {
+				if total > 0 {
+					mainWindow.Synchronize(func() { progressBar.SetValue(int(done * 100 / total)) })
+				}
+			})
+			if err != nil {
+				failed++
+				appendLog("❌ 還原失敗：" + group.Name + "：" + err.Error())
+				continue
+			}
+			completed++
+			appendLog("✅ 已還原：" + path)
+			appendLog("   原始檔 SHA-256：" + hash + "（請與 Telegram 訊息比對）")
+		}
+		mainWindow.Synchronize(func() {
+			setBusy(false)
+			statusLabel.SetText(fmt.Sprintf("還原完成 %d 組，失敗 %d 組", completed, failed))
+		})
+	}()
 }
 
 func refreshQueue() {
@@ -444,6 +500,10 @@ func main() {
 						cancelUpload()
 					}
 				}},
+			}},
+			Composite{Layout: HBox{}, Children: []Widget{
+				PushButton{AssignTo: &restoreButton, Text: "🧩 還原已下載的原始分段", OnClicked: restoreDownloadedParts},
+				Label{Text: "小檔直接下載；大型原始檔下載全部 .part 後在這裡還原。"},
 			}},
 			CheckBox{AssignTo: &upgradeCheck, Text: "補齊已存在錄音的 MP3／原始檔備份（舊訊息保留）"},
 			Label{AssignTo: &statusLabel, Text: "尚未選取檔案"},

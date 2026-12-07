@@ -120,7 +120,7 @@
               <p class="mt-1 text-xs font-semibold" :class="audioInfo(item).playable ? 'text-emerald-700' : 'text-amber-700'">{{ audioInfo(item).label }}</p>
               <p v-if="audioInfo(item).backup" class="mt-1 text-xs font-semibold text-sky-700">{{ audioInfo(item).backup }}</p>
               <p v-if="item.file_name" class="mt-1 break-all text-xs text-gray-600">{{ audioInfo(item).playable ? 'Telegram MP3 檔名' : '索引檔名' }}：{{ item.file_name }}</p>
-              <p v-if="audioInfo(item).playable" class="mt-1 text-xs text-gray-500">MP3 每段可獨立播放與下載；索引連至第 1 段。其餘 MP3 及原始檔備份分段請在同一 Telegram 群組查看。</p>
+              <p v-if="audioInfo(item).playable" class="mt-1 text-xs text-gray-500">MP3 每段可獨立播放與下載；索引連至第 1 段。其餘 MP3 及原始檔備份請在同一 Telegram 群組查看。</p>
               <code v-if="item.file_hash" class="mt-1 block break-all text-xs text-gray-500">原始檔 SHA-256：{{ item.file_hash }}</code>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
@@ -174,6 +174,8 @@ const backupInput = ref(null)
 const audioInfo = (item) => {
   const name = String(item.file_name || '')
   const title = String(item.title || '')
+  const direct = title.match(/\[MP3 (\d+)段／原檔直傳\]$/)
+  if (direct) return { playable: true, label: `可直接播放的 MP3・共 ${Number(direct[1])} 段`, backup: '原始檔直接上傳，下載後不需要合併' }
   const dual = title.match(/\[MP3 (\d+)段／原檔 (\d+)段\]$/)
   if (dual) return { playable: true, label: `可直接播放的 MP3・共 ${Number(dual[1])} 段`, backup: `原始檔備份・共 ${Number(dual[2])} 段，可用合併工具還原` }
   const match = name.match(/(?:\.listen\d+of|_\d+-)(\d+)\.mp3$/i)
