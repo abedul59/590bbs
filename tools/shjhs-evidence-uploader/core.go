@@ -50,6 +50,10 @@ type QueueItem struct {
 	TelegramURL   string
 	UploadedName  string
 	UploadedParts []UploadResult
+	ArchiveParts  []UploadResult
+	ExistingID    string
+	ExistingTitle string
+	SkipArchive   bool
 }
 
 type UploadResult struct {
@@ -71,6 +75,14 @@ type EvidenceRecord struct {
 	MessageID   int64  `json:"message_id"`
 	FileHash    string `json:"file_hash"`
 }
+
+type existingEvidence struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	FileName string `json:"file_name"`
+}
+
+const playableTitleSuffix = " [可播放]"
 
 var filenameDatePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(20\d{2})[-_.年]?(0[1-9]|1[0-2])[-_.月]?(0[1-9]|[12]\d|3[01])(?:日)?[T _.-]?([01]\d|2[0-3])?[:_.-]?([0-5]\d)?[:_.-]?([0-5]\d)?`),
@@ -342,8 +354,9 @@ func loadLegacyConfig(path string, config *AppConfig) error {
 }
 
 type APIClient struct {
-	Config     AppConfig
-	HTTPClient *http.Client
+	Config          AppConfig
+	HTTPClient      *http.Client
+	UpgradeExisting bool
 }
 
 func (client *APIClient) httpClient() *http.Client {
@@ -413,34 +426,77 @@ func (client *APIClient) checkTelegramChat(ctx context.Context) (TelegramChatInf
 	return info, nil
 }
 
-func (client *APIClient) evidenceByHash(ctx context.Context, hash string) (bool, error) {
+func (client *APIClient) evidenceByHash(ctx context.Context, hash string) (*existingEvidence, error) {
 	base, err := normalizeBaseURL(client.Config.SupabaseURL)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	query := url.Values{}
 	query.Set("file_hash", "eq."+hash)
-	query.Set("select", "id")
+	query.Set("select", "id,title,file_name")
 	query.Set("limit", "1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/rest/v1/evidence_logs?"+query.Encode(), nil)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	client.addSupabaseHeaders(req)
 	response, err := client.httpClient().Do(req)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
-		return false, fmt.Errorf("Supabase 去重查詢失敗（HTTP %d）：%s", response.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("Supabase 去重查詢失敗（HTTP %d）：%s", response.StatusCode, strings.TrimSpace(string(body)))
 	}
-	var rows []map[string]any
+	var rows []existingEvidence
 	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil {
-		return false, err
+		return nil, err
 	}
-	return len(rows) > 0, nil
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &rows[0], nil
+}
+
+func (client *APIClient) updateEvidencePlayable(ctx context.Context, id, title, telegramURL string, messageID int64) error {
+	base, err := normalizeBaseURL(client.Config.SupabaseURL)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"title": title, "telegram_url": telegramURL, "message_id": messageID,
+	})
+	if err != nil {
+		return err
+	}
+	query := url.Values{}
+	query.Set("id", "eq."+id)
+	query.Set("select", "id")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, base+"/rest/v1/evidence_logs?"+query.Encode(), bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	client.addSupabaseHeaders(req)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Prefer", "return=representation")
+	response, err := client.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return fmt.Errorf("Supabase 更新可播放連結失敗（HTTP %d）：%s", response.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var rows []existingEvidence
+	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil {
+		return fmt.Errorf("Supabase 更新結果無法解析：%w", err)
+	}
+	if len(rows) != 1 || rows[0].ID != id {
+		return errors.New("Supabase 未更新既有錄音；請確認資料庫權限與資料列 ID")
+	}
+	return nil
 }
 
 func (client *APIClient) insertEvidence(ctx context.Context, record EvidenceRecord) error {
@@ -522,10 +578,87 @@ func telegramMessageLink(chatID string, response telegramSendResponse) string {
 }
 
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
+	if item.Size > telegramPartSize {
+		return client.uploadPlayableEvidence(ctx, item, progress)
+	}
 	return client.uploadEvidenceParts(ctx, item, progress, telegramPartSize)
 }
 
+func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
+	telegramURL := client.Config.TelegramAPIURL
+	if telegramURL == "" {
+		telegramURL = defaultTelegramAPIURL
+	}
+	apiURL, err := normalizeBaseURL(telegramURL)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	item.UploadedName = uploadFileName(item)
+	item.Status = "本機轉換可播放 MP3"
+	directory, segments, err := createPlayableSegments(ctx, item.Path, telegramPartSize)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	defer os.RemoveAll(directory)
+	if len(item.UploadedParts) > len(segments) {
+		return UploadResult{}, errors.New("已上傳分段數超過可播放分段數，請重新選取檔案")
+	}
+	var total int64
+	for _, segment := range segments {
+		total += segment.Size
+	}
+	uploadTotal := total
+	if !item.SkipArchive {
+		uploadTotal += item.Size
+	}
+	var completed int64
+	for index, segment := range segments {
+		if index < len(item.UploadedParts) {
+			completed += segment.Size
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return UploadResult{}, err
+		}
+		item.Status = fmt.Sprintf("上傳可播放錄音 %d/%d", index+1, len(segments))
+		file, err := os.Open(segment.Path)
+		if err != nil {
+			return UploadResult{}, err
+		}
+		name := fmt.Sprintf("%s.listen%03dof%03d.mp3", strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName)), index+1, len(segments))
+		caption := fmt.Sprintf("原檔：%s\n可直接播放：第 %d/%d 段\n原檔 SHA-256：%s", item.Name, index+1, len(segments), item.Hash)
+		start := completed
+		result, uploadErr := client.sendTelegramPart(ctx, file, apiURL, name, caption, 0, segment.Size, total, func(read, _ int64) {
+			if progress != nil {
+				progress(start+read, uploadTotal)
+			}
+		}, "sendAudio", "audio")
+		_ = file.Close()
+		if uploadErr != nil {
+			return UploadResult{}, fmt.Errorf("第 %d/%d 段可播放錄音上傳失敗：%w", index+1, len(segments), uploadErr)
+		}
+		item.UploadedParts = append(item.UploadedParts, result)
+		completed += segment.Size
+	}
+	if !item.SkipArchive {
+		item.Status = "備份原始無損分段"
+		_, err = client.uploadEvidencePartsWithCheckpoint(ctx, item, func(read, _ int64) {
+			if progress != nil {
+				progress(total+read, uploadTotal)
+			}
+		}, telegramPartSize, &item.ArchiveParts)
+		if err != nil {
+			return UploadResult{}, fmt.Errorf("原始檔備份失敗：%w", err)
+		}
+	}
+	return item.UploadedParts[0], nil
+}
+
 func (client *APIClient) uploadEvidenceParts(ctx context.Context, item *QueueItem, progress func(int64, int64), partSize int64) (UploadResult, error) {
+	return client.uploadEvidencePartsWithCheckpoint(ctx, item, progress, partSize, &item.UploadedParts)
+}
+
+func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, item *QueueItem, progress func(int64, int64), partSize int64, uploaded *[]UploadResult) (UploadResult, error) {
 	if partSize <= 0 {
 		return UploadResult{}, errors.New("分段大小必須大於 0")
 	}
@@ -547,10 +680,10 @@ func (client *APIClient) uploadEvidenceParts(ctx context.Context, item *QueueIte
 	if parts == 0 {
 		parts = 1
 	}
-	if len(item.UploadedParts) > parts {
+	if len(*uploaded) > parts {
 		return UploadResult{}, errors.New("已上傳分段數超過檔案分段數，請重新選取檔案")
 	}
-	for index := len(item.UploadedParts); index < parts; index++ {
+	for index := len(*uploaded); index < parts; index++ {
 		if err := ctx.Err(); err != nil {
 			return UploadResult{}, err
 		}
@@ -565,16 +698,16 @@ func (client *APIClient) uploadEvidenceParts(ctx context.Context, item *QueueIte
 			name = fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
 			caption = fmt.Sprintf("原檔：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載所有分段後依序合併。", item.Name, index+1, parts, item.Hash)
 		}
-		result, err := client.sendDocumentPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress)
+		result, err := client.sendTelegramPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress, "sendDocument", "document")
 		if err != nil {
 			return UploadResult{}, fmt.Errorf("第 %d/%d 段上傳失敗：%w", index+1, parts, err)
 		}
-		item.UploadedParts = append(item.UploadedParts, result)
+		*uploaded = append(*uploaded, result)
 	}
-	return item.UploadedParts[0], nil
+	return (*uploaded)[0], nil
 }
 
-func (client *APIClient) sendDocumentPart(ctx context.Context, file *os.File, apiURL, name, caption string, offset, length, total int64, progress func(int64, int64)) (UploadResult, error) {
+func (client *APIClient) sendTelegramPart(ctx context.Context, file *os.File, apiURL, name, caption string, offset, length, total int64, progress func(int64, int64), method, fileField string) (UploadResult, error) {
 	var header bytes.Buffer
 	multipartWriter := multipart.NewWriter(&header)
 	if err := multipartWriter.WriteField("chat_id", client.Config.TelegramChatID); err != nil {
@@ -592,7 +725,7 @@ func (client *APIClient) sendDocumentPart(ctx context.Context, file *os.File, ap
 			return UploadResult{}, err
 		}
 	}
-	if _, err := multipartWriter.CreateFormFile("document", name); err != nil {
+	if _, err := multipartWriter.CreateFormFile(fileField, name); err != nil {
 		return UploadResult{}, err
 	}
 	footer := []byte("\r\n--" + multipartWriter.Boundary() + "--\r\n")
@@ -602,7 +735,7 @@ func (client *APIClient) sendDocumentPart(ctx context.Context, file *os.File, ap
 		}
 	}}
 	body := io.MultiReader(bytes.NewReader(header.Bytes()), wrapped, bytes.NewReader(footer))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/bot"+client.Config.TelegramToken+"/sendDocument", body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/bot"+client.Config.TelegramToken+"/"+method, body)
 	if err != nil {
 		return UploadResult{}, err
 	}
@@ -645,13 +778,21 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 
 	if item.MessageID == 0 {
 		item.Status = "檢查重複"
-		duplicate, err := client.evidenceByHash(ctx, item.Hash)
+		existing, err := client.evidenceByHash(ctx, item.Hash)
 		if err != nil {
 			return err
 		}
-		if duplicate {
-			item.Status = "已存在，略過"
-			return nil
+		if existing != nil {
+			if !client.UpgradeExisting || item.Size <= telegramPartSize || strings.HasSuffix(existing.Title, playableTitleSuffix) {
+				item.Status = "已存在，略過"
+				return nil
+			}
+			if existing.ID == "" {
+				return errors.New("既有錄音缺少資料庫 ID，無法更新可播放連結")
+			}
+			item.ExistingID = existing.ID
+			item.ExistingTitle = existing.Title
+			item.SkipArchive = true
 		}
 
 		item.Status = "上傳 Telegram"
@@ -665,14 +806,27 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 
 	item.Status = "寫入日期索引"
 	title := strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName))
+	if item.Size > telegramPartSize {
+		if item.ExistingTitle != "" {
+			title = item.ExistingTitle
+		}
+		title += playableTitleSuffix
+	}
 	record := EvidenceRecord{
 		LogDate: recordingDate(item), Title: title, FileName: item.UploadedName,
 		TelegramURL: item.TelegramURL, MessageID: item.MessageID, FileHash: item.Hash,
 	}
-	if err := client.insertEvidence(ctx, record); err != nil {
-		return err
+	if item.ExistingID != "" {
+		if err := client.updateEvidencePlayable(ctx, item.ExistingID, title, item.TelegramURL, item.MessageID); err != nil {
+			return err
+		}
+		item.Status = "已更新可播放版"
+	} else {
+		if err := client.insertEvidence(ctx, record); err != nil {
+			return err
+		}
+		item.Status = "完成"
 	}
-	item.Status = "完成"
 	item.Error = ""
 	return nil
 }
