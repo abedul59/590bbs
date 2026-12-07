@@ -67,7 +67,7 @@ func createPlayableSegmentsWithDuration(ctx context.Context, source string, maxP
 	pattern := filepath.Join(directory, "part%03d.mp3")
 	command := exec.CommandContext(ctx, ffmpeg,
 		"-nostdin", "-hide_banner", "-loglevel", "error", "-i", source,
-		"-map", "0:a:0", "-vn", "-ac", "1", "-ar", "44100",
+		"-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1", "-vn", "-ac", "1", "-ar", "44100",
 		"-c:a", "libmp3lame", "-b:a", "96k", "-f", "segment",
 		"-segment_time", fmt.Sprint(segmentSeconds),
 		"-segment_start_number", "1", "-reset_timestamps", "1", pattern,
