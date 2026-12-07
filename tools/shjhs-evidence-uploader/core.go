@@ -55,6 +55,7 @@ type QueueItem struct {
 	PlayableName  string
 	PlayableCount int
 	ArchiveCount  int
+	ArchiveDirect bool
 	SkipArchive   bool
 	ExistingID    string
 	ExistingTitle string
@@ -92,7 +93,7 @@ const (
 	legacyPlayableTitleSuffix   = " [可播放]"
 )
 
-var dualFormatTitlePattern = regexp.MustCompile(` \[MP3 \d+段／原檔 \d+段\]$`)
+var dualFormatTitlePattern = regexp.MustCompile(` \[MP3 \d+段／原檔 (?:\d+段|直傳)\]$`)
 
 var filenameDatePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(20\d{2})[-_.年]?(0[1-9]|1[0-2])[-_.月]?(0[1-9]|[12]\d|3[01])(?:日)?[T _.-]?([01]\d|2[0-3])?[:_.-]?([0-5]\d)?[:_.-]?([0-5]\d)?`),
@@ -722,6 +723,7 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 		parts = 1
 	}
 	item.ArchiveCount = parts
+	item.ArchiveDirect = parts == 1
 	if len(*uploaded) > parts {
 		return UploadResult{}, errors.New("已上傳分段數超過檔案分段數，請重新選取檔案")
 	}
@@ -734,8 +736,12 @@ func (client *APIClient) uploadEvidencePartsWithCheckpoint(ctx context.Context, 
 		if length > partSize {
 			length = partSize
 		}
-		name := fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
-		caption := fmt.Sprintf("錄音日期：%s\n原始檔備份：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載全部分段，用合併工具還原原檔。", recordingDate(item), item.Name, index+1, parts, item.Hash)
+		name := item.UploadedName
+		caption := fmt.Sprintf("錄音日期：%s\n原始檔備份（未切割）：%s\n原檔 SHA-256：%s\n此檔可直接下載，不需要合併。", recordingDate(item), item.Name, item.Hash)
+		if parts > 1 {
+			name = fmt.Sprintf("%s.part%03dof%03d", item.UploadedName, index+1, parts)
+			caption = fmt.Sprintf("錄音日期：%s\n原始檔備份：%s\n分段：%d/%d\n原檔 SHA-256：%s\n請下載全部分段，用合併工具還原原檔。", recordingDate(item), item.Name, index+1, parts, item.Hash)
+		}
 		result, err := client.sendTelegramPart(ctx, file, apiURL, name, caption, offset, length, item.Size, progress, "sendDocument", "document", "")
 		if err != nil {
 			return UploadResult{}, fmt.Errorf("第 %d/%d 段上傳失敗：%w", index+1, parts, err)
@@ -869,7 +875,11 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 			item.ArchiveCount = 1
 		}
 	}
-	title += fmt.Sprintf(" [MP3 %d段／原檔 %d段]", item.PlayableCount, item.ArchiveCount)
+	if item.ArchiveDirect {
+		title += fmt.Sprintf(" [MP3 %d段／原檔直傳]", item.PlayableCount)
+	} else {
+		title += fmt.Sprintf(" [MP3 %d段／原檔 %d段]", item.PlayableCount, item.ArchiveCount)
+	}
 	record := EvidenceRecord{
 		LogDate: recordingDate(item), Title: title, FileName: item.PlayableName,
 		TelegramURL: item.TelegramURL, MessageID: item.MessageID, FileHash: item.Hash,

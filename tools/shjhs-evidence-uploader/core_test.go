@@ -129,7 +129,7 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 			}
 			_, _ = io.Copy(io.Discard, file)
 			_ = file.Close()
-			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a.part001of001" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-11-20") {
+			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-11-20") || !strings.Contains(request.FormValue("caption"), "不需要合併") {
 				t.Errorf("wrong raw backup: %s", header.Filename)
 			}
 			writer.Header().Set("Content-Type", "application/json")
@@ -162,7 +162,7 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	if item.Status != "完成" {
 		t.Fatalf("unexpected status: %s", item.Status)
 	}
-	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" || !strings.HasSuffix(inserted.FileName, ".mp3") {
+	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" || !strings.HasSuffix(inserted.FileName, ".mp3") || !strings.Contains(inserted.Title, "原檔直傳") {
 		t.Fatalf("unexpected evidence row: %+v", inserted)
 	}
 	if readBytes <= 0 || readBytes != totalBytes || readBytes <= item.Size {
