@@ -29,6 +29,8 @@ Windows GUI 工具，用來一次選取多個 SHJHS 輔導錄音，依每個檔�
 - Telegram Chat ID（`-100` 開頭的超級群組 ID，或公開群組的 `@名稱`）
 - Telegram Topic ID（該群組的討論主題 ID）
 
+若要上傳到群組的「General／一般」主題，填 `topic_id: 1`。工具會讓 Telegram 使用預設主題；只有其他主題才會送出 `message_thread_id`。直接傳 `message_thread_id=1` 可能被 Telegram 回覆 `message thread not found`。
+
 按「儲存共用設定」後，資料會寫回 EXE 旁的 `config.json`，並保留檔案中其他設定欄位。若尚未建立 `config.json`，工具也可讀取舊版 `shjhs_uploader_config.json`、Windows 使用者設定資料夾中的舊設定，以及 `SUPABASE_URL`、`SUPABASE_KEY`、`SHJHS_TELEGRAM_BOT_TOKEN`、`SHJHS_TELEGRAM_CHAT_ID`、`SHJHS_TELEGRAM_TOPIC_ID` 環境變數。Bot Token 與 Supabase Key 只存在本機設定／環境，不會包進 EXE 或提交到 Git；請勿分享該設定檔。
 
 按「檢查 Telegram」可先確認 Token 對應的機器人名稱，以及它能否讀取設定的群組。批次上傳也會先執行此檢查，避免大型錄音傳到一半才發現 `chat not found`。若顯示 `chat not found`，請確認 `telegram_bot_token` 屬於已加入目標群組的那一個 Bot，並核對 `telegram_chat_id`。私人超級群組的訊息連結若是 `https://t.me/c/1234567890/99`，對應 Chat ID 為 `-1001234567890`；公開群組可填 `@群組名稱`。請勿把 Bot Token 貼到公開訊息或截圖。

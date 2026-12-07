@@ -413,7 +413,7 @@ func main() {
 					Label{Text: "Supabase Key"}, LineEdit{AssignTo: &supabaseKeyInput, Text: config.SupabaseKey, PasswordMode: true, ColumnSpan: 3},
 					Label{Text: "Telegram Bot Token"}, LineEdit{AssignTo: &telegramTokenInput, Text: config.TelegramToken, PasswordMode: true, ColumnSpan: 3},
 					Label{Text: "Telegram Chat ID"}, LineEdit{AssignTo: &telegramChatInput, Text: config.TelegramChatID, ColumnSpan: 3},
-					Label{Text: "Telegram Topic ID"}, LineEdit{AssignTo: &topicInput, ColumnSpan: 3, Text: func() string {
+					Label{Text: "Telegram Topic ID（1＝一般）"}, LineEdit{AssignTo: &topicInput, ColumnSpan: 3, Text: func() string {
 						if config.TopicID > 0 {
 							return strconv.Itoa(config.TopicID)
 						}

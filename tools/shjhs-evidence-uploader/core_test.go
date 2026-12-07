@@ -325,6 +325,10 @@ func TestLargeUploadSplitsAndResumesWithoutRepeatingSuccessfulParts(t *testing.T
 			http.Error(writer, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if _, exists := request.MultipartForm.Value["message_thread_id"]; exists {
+			http.Error(writer, "General topic must omit message_thread_id", http.StatusBadRequest)
+			return
+		}
 		file, header, err := request.FormFile("document")
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)

@@ -580,8 +580,12 @@ func (client *APIClient) sendDocumentPart(ctx context.Context, file *os.File, ap
 	if err := multipartWriter.WriteField("chat_id", client.Config.TelegramChatID); err != nil {
 		return UploadResult{}, err
 	}
-	if err := multipartWriter.WriteField("message_thread_id", strconv.Itoa(client.Config.TopicID)); err != nil {
-		return UploadResult{}, err
+	// Telegram's General topic is the default destination. Sending thread ID 1
+	// explicitly can fail with "message thread not found" on forum supergroups.
+	if client.Config.TopicID > 1 {
+		if err := multipartWriter.WriteField("message_thread_id", strconv.Itoa(client.Config.TopicID)); err != nil {
+			return UploadResult{}, err
+		}
 	}
 	if caption != "" {
 		if err := multipartWriter.WriteField("caption", caption); err != nil {
