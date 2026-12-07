@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,5 +76,40 @@ func TestDuplicateOriginalNamesKeepTimestamp(t *testing.T) {
 	}
 	if groups[0].OutputName != groups[0].Name || groups[1].OutputName != groups[1].Name {
 		t.Fatalf("duplicate output names were not made unique: %+v", groups)
+	}
+}
+
+func TestDatedThreeGPPPartsRestoreExactOriginal(t *testing.T) {
+	directory := t.TempDir()
+	original := bytes.Repeat([]byte{0, 1, 2, 3, 255, 128, 64}, 1000)
+	name := "2026-07-28_110502_聲音_123[1].3gpp"
+	partSize := 2048
+	parts := (len(original) + partSize - 1) / partSize
+	for index := 0; index < parts; index++ {
+		start := index * partSize
+		end := start + partSize
+		if end > len(original) {
+			end = len(original)
+		}
+		path := filepath.Join(directory, fmt.Sprintf("%s.part%03dof%03d", name, index+1, parts))
+		if err := os.WriteFile(path, original[start:end], 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups, err := scanPartGroups(directory)
+	if err != nil || len(groups) != 1 || groups[0].Problem != nil || groups[0].OutputName != "聲音_123[1].3gpp" {
+		t.Fatalf("scan dated parts: %+v, %v", groups, err)
+	}
+	output, hash, err := mergePartGroup(groups[0], filepath.Join(directory, "merged"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHash := sha256.Sum256(original)
+	if !bytes.Equal(restored, original) || hash != hex.EncodeToString(wantHash[:]) {
+		t.Fatalf("restored file differs from original: hash=%s", hash)
 	}
 }

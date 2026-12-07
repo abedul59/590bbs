@@ -112,12 +112,28 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 			}
 			defer file.Close()
 			_, _ = io.Copy(io.Discard, file)
-			if header.Filename != "2026-11-20_071500_REC_20261120_071500.listen001of001.mp3" || request.FormValue("message_thread_id") != "45" || request.FormValue("chat_id") != "-1001234567890" {
+			if header.Filename != "2026-11-20_071500_REC_20261120_071500_01-01.mp3" || request.FormValue("message_thread_id") != "45" || request.FormValue("chat_id") != "-1001234567890" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-11-20") {
 				http.Error(writer, "unexpected upload metadata", http.StatusBadRequest)
 				return
 			}
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890}}}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendDocument":
+			if err := request.ParseMultipartForm(1 << 20); err != nil {
+				t.Error(err)
+			}
+			file, header, err := request.FormFile("document")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, file)
+			_ = file.Close()
+			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a.part001of001" || !strings.Contains(request.FormValue("caption"), "錄音日期：2026-11-20") {
+				t.Errorf("wrong raw backup: %s", header.Filename)
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":100,"chat":{"id":-1001234567890}}}`))
 		case request.Method == http.MethodPost && request.URL.Path == "/rest/v1/evidence_logs":
 			if err := json.NewDecoder(request.Body).Decode(&inserted); err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
@@ -149,7 +165,7 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" || !strings.HasSuffix(inserted.FileName, ".mp3") {
 		t.Fatalf("unexpected evidence row: %+v", inserted)
 	}
-	if readBytes <= 0 || readBytes != totalBytes {
+	if readBytes <= 0 || readBytes != totalBytes || readBytes <= item.Size {
 		t.Fatalf("progress = %d/%d, want completed MP3 upload", readBytes, totalBytes)
 	}
 }
