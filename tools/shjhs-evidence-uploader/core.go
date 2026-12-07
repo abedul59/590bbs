@@ -51,10 +51,10 @@ type QueueItem struct {
 	TelegramURL   string
 	UploadedName  string
 	UploadedParts []UploadResult
-	ArchiveParts  []UploadResult
+	PlayableName  string
+	PlayableCount int
 	ExistingID    string
 	ExistingTitle string
-	SkipArchive   bool
 }
 
 type UploadResult struct {
@@ -84,8 +84,9 @@ type existingEvidence struct {
 }
 
 const (
-	playableTitleSuffix       = " [可播放音訊]"
-	legacyPlayableTitleSuffix = " [可播放]"
+	playableTitleSuffix         = " [可播放 MP3]"
+	previousPlayableTitleSuffix = " [可播放音訊]"
+	legacyPlayableTitleSuffix   = " [可播放]"
 )
 
 var filenameDatePatterns = []*regexp.Regexp{
@@ -463,13 +464,13 @@ func (client *APIClient) evidenceByHash(ctx context.Context, hash string) (*exis
 	return &rows[0], nil
 }
 
-func (client *APIClient) updateEvidencePlayable(ctx context.Context, id, title, telegramURL string, messageID int64) error {
+func (client *APIClient) updateEvidencePlayable(ctx context.Context, id, title, fileName, telegramURL string, messageID int64) error {
 	base, err := normalizeBaseURL(client.Config.SupabaseURL)
 	if err != nil {
 		return err
 	}
 	payload, err := json.Marshal(map[string]any{
-		"title": title, "telegram_url": telegramURL, "message_id": messageID,
+		"title": title, "file_name": fileName, "telegram_url": telegramURL, "message_id": messageID,
 	})
 	if err != nil {
 		return err
@@ -592,10 +593,7 @@ func telegramAudioTitle(name string, index, total int) string {
 }
 
 func (client *APIClient) uploadEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
-	if item.Size > telegramPartSize {
-		return client.uploadPlayableEvidence(ctx, item, progress)
-	}
-	return client.uploadEvidenceParts(ctx, item, progress, telegramPartSize)
+	return client.uploadPlayableEvidence(ctx, item, progress)
 }
 
 func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *QueueItem, progress func(int64, int64)) (UploadResult, error) {
@@ -621,10 +619,8 @@ func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *Queue
 	for _, segment := range segments {
 		total += segment.Size
 	}
+	item.PlayableCount = len(segments)
 	uploadTotal := total
-	if !item.SkipArchive {
-		uploadTotal += item.Size
-	}
 	var completed int64
 	for index, segment := range segments {
 		if index < len(item.UploadedParts) {
@@ -640,6 +636,9 @@ func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *Queue
 			return UploadResult{}, err
 		}
 		name := fmt.Sprintf("%s.listen%03dof%03d.mp3", strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName)), index+1, len(segments))
+		if index == 0 {
+			item.PlayableName = name
+		}
 		caption := fmt.Sprintf("原檔：%s\n音訊檔名：%s\n可直接播放：第 %d/%d 段\n原檔 SHA-256：%s", item.Name, name, index+1, len(segments), item.Hash)
 		start := completed
 		result, uploadErr := client.sendTelegramPart(ctx, file, apiURL, name, caption, 0, segment.Size, total, func(read, _ int64) {
@@ -653,17 +652,6 @@ func (client *APIClient) uploadPlayableEvidence(ctx context.Context, item *Queue
 		}
 		item.UploadedParts = append(item.UploadedParts, result)
 		completed += segment.Size
-	}
-	if !item.SkipArchive {
-		item.Status = "備份原始無損分段"
-		_, err = client.uploadEvidencePartsWithCheckpoint(ctx, item, func(read, _ int64) {
-			if progress != nil {
-				progress(total+read, uploadTotal)
-			}
-		}, telegramPartSize, &item.ArchiveParts)
-		if err != nil {
-			return UploadResult{}, fmt.Errorf("原始檔備份失敗：%w", err)
-		}
 	}
 	return item.UploadedParts[0], nil
 }
@@ -811,7 +799,7 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 			return err
 		}
 		if existing != nil {
-			if !client.UpgradeExisting || item.Size <= telegramPartSize || strings.HasSuffix(existing.Title, playableTitleSuffix) {
+			if !client.UpgradeExisting || strings.HasSuffix(existing.Title, playableTitleSuffix) {
 				item.Status = "已存在，略過"
 				return nil
 			}
@@ -819,8 +807,7 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 				return errors.New("既有錄音缺少資料庫 ID，無法更新可播放連結")
 			}
 			item.ExistingID = existing.ID
-			item.ExistingTitle = strings.TrimSuffix(existing.Title, legacyPlayableTitleSuffix)
-			item.SkipArchive = true
+			item.ExistingTitle = strings.TrimSuffix(strings.TrimSuffix(existing.Title, legacyPlayableTitleSuffix), previousPlayableTitleSuffix)
 		}
 
 		item.Status = "上傳 Telegram"
@@ -834,18 +821,16 @@ func (client *APIClient) processItem(ctx context.Context, item *QueueItem, progr
 
 	item.Status = "寫入日期索引"
 	title := strings.TrimSuffix(item.UploadedName, filepath.Ext(item.UploadedName))
-	if item.Size > telegramPartSize {
-		if item.ExistingTitle != "" {
-			title = item.ExistingTitle
-		}
-		title += playableTitleSuffix
+	if item.ExistingTitle != "" {
+		title = item.ExistingTitle
 	}
+	title += playableTitleSuffix
 	record := EvidenceRecord{
-		LogDate: recordingDate(item), Title: title, FileName: item.UploadedName,
+		LogDate: recordingDate(item), Title: title, FileName: item.PlayableName,
 		TelegramURL: item.TelegramURL, MessageID: item.MessageID, FileHash: item.Hash,
 	}
 	if item.ExistingID != "" {
-		if err := client.updateEvidencePlayable(ctx, item.ExistingID, title, item.TelegramURL, item.MessageID); err != nil {
+		if err := client.updateEvidencePlayable(ctx, item.ExistingID, title, item.PlayableName, item.TelegramURL, item.MessageID); err != nil {
 			return err
 		}
 		item.Status = "已更新可播放版"

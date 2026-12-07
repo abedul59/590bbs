@@ -108,32 +108,21 @@
 
     <section v-if="selectedDate" class="rounded-xl border border-indigo-100 bg-white p-4 shadow-sm md:p-6">
       <h3 class="text-lg font-bold text-indigo-950">🎙️ 錄音證據</h3>
-      <p class="mt-1 text-sm text-gray-500">檔案會上傳至 SHJHS 專用 Render API，並保存 Telegram 連結與 SHA-256 指紋。</p>
-
-      <div class="mt-4 grid gap-3 md:grid-cols-[180px_1fr]">
-        <label class="text-sm font-bold text-gray-700">
-          Telegram Topic ID
-          <input v-model="topicId" type="number" placeholder="例如：45" class="mt-1 w-full rounded-lg border border-indigo-200 p-2.5 font-normal outline-none focus:ring-2 focus:ring-indigo-400">
-        </label>
-        <label class="text-sm font-bold text-gray-700">
-          選擇錄音檔（可多選）
-          <input ref="evidenceInput" type="file" multiple accept="audio/*,video/3gpp,video/3gpp2,audio/3gpp,audio/3gpp2,.wav,.mp3,.m4a,.aac,.ogg,.flac,.amr,.wma,.3gp,.3gpp" :disabled="uploading" class="mt-1 block w-full rounded-lg border border-indigo-200 bg-white text-sm file:mr-3 file:border-0 file:bg-indigo-100 file:px-4 file:py-2.5 file:font-bold file:text-indigo-800" @change="selectEvidenceFiles">
-        </label>
-      </div>
-      <button :disabled="uploading || selectedFiles.length === 0 || !topicId" class="mt-4 w-full rounded-lg bg-indigo-600 px-5 py-3 font-bold text-white disabled:opacity-50 md:w-auto" @click="uploadEvidence">
-        {{ uploading ? `上傳中（${uploadIndex}/${selectedFiles.length}）…` : `上傳 ${selectedFiles.length || ''} 筆錄音證據` }}
-      </button>
+      <p class="mt-1 text-sm text-gray-500">請使用 Windows 錄音上傳工具在本機轉成 MP3 並上傳；此處顯示 Telegram 錄音索引。既有原始分段不會被自動刪除。</p>
+      <a href="https://github.com/abedul59/590bbs/releases/latest" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white">下載最新版 Windows 錄音上傳工具</a>
 
       <ul class="mt-5 space-y-3">
         <li v-for="item in evidenceList" :key="item.id" class="rounded-lg border border-gray-200 bg-gray-50 p-3">
           <div class="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
             <div class="min-w-0">
               <p class="break-all font-bold text-gray-800">{{ item.title || item.file_name }}</p>
-              <code v-if="item.file_hash" class="mt-1 block break-all text-xs text-gray-500">SHA-256: {{ item.file_hash }}</code>
+              <p class="mt-1 text-xs font-semibold" :class="audioInfo(item).playable ? 'text-emerald-700' : 'text-amber-700'">{{ audioInfo(item).label }}</p>
+              <p v-if="item.file_name" class="mt-1 break-all text-xs text-gray-600">{{ audioInfo(item).playable ? 'Telegram MP3 檔名' : '索引檔名' }}：{{ item.file_name }}</p>
+              <p v-if="audioInfo(item).playable" class="mt-1 text-xs text-gray-500">每段均可獨立播放與下載，不需要合併。此索引連至第 1 段；其餘段落請在同一 Telegram 群組查看。</p>
+              <code v-if="item.file_hash" class="mt-1 block break-all text-xs text-gray-500">原始檔 SHA-256：{{ item.file_hash }}</code>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
-              <a v-if="item.message_id" :href="downloadUrl(item.message_id)" target="_blank" rel="noopener noreferrer" class="rounded bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">下載</a>
-              <a v-if="item.telegram_url" :href="item.telegram_url" target="_blank" rel="noopener noreferrer" class="rounded border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700">TG 原文</a>
+              <a v-if="item.telegram_url" :href="item.telegram_url" target="_blank" rel="noopener noreferrer" class="rounded bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">{{ audioInfo(item).playable ? '在 Telegram 播放／下載' : '在 Telegram 查看檔案' }}</a>
               <button class="rounded bg-red-50 px-3 py-1.5 text-xs font-bold text-red-600" @click="deleteEvidence(item.id)">刪除索引</button>
             </div>
           </div>
@@ -148,8 +137,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const supabase = useSupabaseClient()
-const config = useRuntimeConfig()
-const apiUrl = computed(() => String(config.public.shjhsTelegramApiUrl || 'https://five90bbs-telegram-shjhs-api.onrender.com').replace(/\/$/, ''))
 
 const toLocalDate = (date = new Date()) => {
   const year = date.getFullYear()
@@ -180,13 +167,16 @@ let autoSaveTimer
 const editingId = ref(null)
 const editContent = ref('')
 
-const topicId = ref('')
-const evidenceInput = ref(null)
-const selectedFiles = ref([])
-const uploading = ref(false)
-const uploadIndex = ref(0)
-
 const backupInput = ref(null)
+
+const audioInfo = (item) => {
+  const name = String(item.file_name || '')
+  const title = String(item.title || '')
+  const match = name.match(/\.listen\d+of(\d+)\.mp3$/i)
+  if (match) return { playable: true, label: `可直接播放的 MP3・共 ${Number(match[1])} 段・索引連至第 1 段` }
+  if (/\[可播放(?:音訊| MP3)?\]$/.test(title) || /\.mp3$/i.test(name)) return { playable: true, label: '可直接播放的 MP3・舊索引未記錄段數' }
+  return { playable: false, label: '舊版原始檔索引・可能是 3GPP 或需合併的分段' }
+}
 
 const calendarDays = computed(() => {
   const result = []
@@ -325,57 +315,8 @@ const deleteLog = async (id) => {
   }
 }
 
-const selectEvidenceFiles = (event) => {
-  selectedFiles.value = Array.from(event.target?.files || [])
-}
-
-const formatRecordingName = (file) => {
-  const date = new Date(file.lastModified || Date.now())
-  const pad = (value) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}_${file.name}`
-}
-
-const uploadEvidence = async () => {
-  if (!topicId.value || selectedFiles.value.length === 0) return
-  uploading.value = true
-  notice.value = ''
-  let saved = 0
-  try {
-    for (let index = 0; index < selectedFiles.value.length; index += 1) {
-      uploadIndex.value = index + 1
-      const file = selectedFiles.value[index]
-      const fileName = formatRecordingName(file)
-      const form = new FormData()
-      form.append('file', file, fileName)
-      form.append('topic_id', String(topicId.value))
-      const response = await fetch(`${apiUrl.value}/upload/`, { method: 'POST', body: form })
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok || !result.success) throw new Error(result.detail || `Render API 回應 ${response.status}`)
-      const { error } = await supabase.from('evidence_logs').insert({
-        log_date: selectedDate.value,
-        title: fileName.replace(/\.[^.]+$/, ''),
-        file_name: fileName,
-        telegram_url: result.telegram_link,
-        message_id: result.message_id,
-        file_hash: result.file_hash || null
-      })
-      if (error) throw error
-      saved += 1
-    }
-    notice.value = `✅ 已上傳並歸檔 ${saved} 筆錄音證據。`
-    await refresh()
-  } catch (error) {
-    notice.value = `❌ 已完成 ${saved} 筆，後續上傳停止：${error.message}`
-  } finally {
-    uploading.value = false
-    uploadIndex.value = 0
-    selectedFiles.value = []
-    if (evidenceInput.value) evidenceInput.value.value = ''
-  }
-}
-
 const deleteEvidence = async (id) => {
-  if (!confirm('確定要刪除這筆錄音證據索引嗎？Telegram 原始檔不會被刪除。')) return
+  if (!confirm('確定要刪除這筆錄音證據索引嗎？Telegram 訊息不會被刪除。')) return
   const { error } = await supabase.from('evidence_logs').delete().eq('id', id)
   if (error) notice.value = `❌ 刪除失敗：${error.message}`
   else {
@@ -383,8 +324,6 @@ const deleteEvidence = async (id) => {
     await refresh()
   }
 }
-
-const downloadUrl = (messageId) => `${apiUrl.value}/download/${messageId}`
 
 const readAll = async (table, orderColumn) => {
   const rows = []

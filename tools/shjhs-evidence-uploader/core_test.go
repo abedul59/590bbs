@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,13 +86,17 @@ func TestRecordingFilesInDirectory(t *testing.T) {
 }
 
 func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
+	ffmpeg, err := ffmpegBinary()
+	if err != nil {
+		t.Skip("FFmpeg is not installed in this test environment")
+	}
 	var inserted EvidenceRecord
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/rest/v1/evidence_logs":
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte("[]"))
-		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendDocument":
+		case request.Method == http.MethodPost && request.URL.Path == "/bot123:test-token/sendAudio":
 			if request.ContentLength <= 0 || len(request.TransferEncoding) != 0 {
 				http.Error(writer, "Telegram upload needs a fixed Content-Length", http.StatusBadRequest)
 				return
@@ -100,14 +105,14 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
 			}
-			file, header, err := request.FormFile("document")
+			file, header, err := request.FormFile("audio")
 			if err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
 			}
 			defer file.Close()
 			_, _ = io.Copy(io.Discard, file)
-			if header.Filename != "2026-11-20_071500_REC_20261120_071500.m4a" || request.FormValue("message_thread_id") != "45" || request.FormValue("chat_id") != "-1001234567890" {
+			if header.Filename != "2026-11-20_071500_REC_20261120_071500.listen001of001.mp3" || request.FormValue("message_thread_id") != "45" || request.FormValue("chat_id") != "-1001234567890" {
 				http.Error(writer, "unexpected upload metadata", http.StatusBadRequest)
 				return
 			}
@@ -126,8 +131,8 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	defer server.Close()
 
 	path := filepath.Join(t.TempDir(), "REC_20261120_071500.m4a")
-	if err := os.WriteFile(path, []byte("fake audio content"), 0600); err != nil {
-		t.Fatal(err)
+	if output, err := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5", path).CombinedOutput(); err != nil {
+		t.Fatalf("create fixture: %s: %v", output, err)
 	}
 	item, err := makeQueueItem(path)
 	if err != nil {
@@ -141,11 +146,11 @@ func TestProcessItemUploadsAndIndexesDetectedDate(t *testing.T) {
 	if item.Status != "完成" {
 		t.Fatalf("unexpected status: %s", item.Status)
 	}
-	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" {
+	if inserted.LogDate != "2026-11-20" || inserted.MessageID != 99 || inserted.FileHash == "" || inserted.TelegramURL != "https://t.me/c/1234567890/99" || !strings.HasSuffix(inserted.FileName, ".mp3") {
 		t.Fatalf("unexpected evidence row: %+v", inserted)
 	}
-	if readBytes != item.Size || totalBytes != item.Size {
-		t.Fatalf("progress = %d/%d, want %d", readBytes, totalBytes, item.Size)
+	if readBytes <= 0 || readBytes != totalBytes {
+		t.Fatalf("progress = %d/%d, want completed MP3 upload", readBytes, totalBytes)
 	}
 }
 

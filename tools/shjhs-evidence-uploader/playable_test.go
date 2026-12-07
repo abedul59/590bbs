@@ -123,7 +123,7 @@ func TestFFmpegProducesIndependentlyPlayableSegments(t *testing.T) {
 	}
 }
 
-func TestLargeRecordingUploadsPlayableAudioAndOriginalBackup(t *testing.T) {
+func TestRecordingUploadsOnlyPlayableAudio(t *testing.T) {
 	ffmpeg, err := ffmpegBinary()
 	if err != nil {
 		t.Skip("FFmpeg is not installed in this test environment")
@@ -156,25 +156,8 @@ func TestLargeRecordingUploadsPlayableAudioAndOriginalBackup(t *testing.T) {
 			audioCount++
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":100,"chat":{"id":-1001234567890}}}`))
 		case "/bot123:test-token/sendDocument":
-			file, _, err := request.FormFile("document")
-			if err != nil {
-				http.Error(writer, "original missing", http.StatusBadRequest)
-				return
-			}
-			content, _ := io.ReadAll(file)
-			_ = file.Close()
-			original, _ := os.ReadFile(source)
-			if string(content) != string(original) {
-				http.Error(writer, "original changed", http.StatusBadRequest)
-				return
-			}
 			originalCount++
-			if originalCount == 1 {
-				writer.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = writer.Write([]byte(`{"ok":false,"description":"temporary failure"}`))
-				return
-			}
-			_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":200,"chat":{"id":-1001234567890}}}`))
+			http.Error(writer, "raw documents must not be uploaded", http.StatusBadRequest)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -182,15 +165,12 @@ func TestLargeRecordingUploadsPlayableAudioAndOriginalBackup(t *testing.T) {
 	defer server.Close()
 	item := &QueueItem{Path: source, Name: "recording.wav", Size: info.Size(), Hash: "original-hash"}
 	client := &APIClient{Config: AppConfig{TelegramAPIURL: server.URL, TelegramToken: "123:test-token", TelegramChatID: "-1001234567890", TopicID: 1}, HTTPClient: server.Client()}
-	if _, err := client.uploadPlayableEvidence(context.Background(), item, nil); err == nil {
-		t.Fatal("expected first original backup attempt to fail")
-	}
-	result, err := client.uploadPlayableEvidence(context.Background(), item, nil)
+	result, err := client.uploadEvidence(context.Background(), item, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if audioCount != 1 || originalCount != 2 || len(item.UploadedParts) != 1 || len(item.ArchiveParts) != 1 || result.MessageID != 100 {
-		t.Fatalf("playable and lossless backup not both retained: audio=%d original=%d playable=%d archive=%d result=%+v", audioCount, originalCount, len(item.UploadedParts), len(item.ArchiveParts), result)
+	if audioCount != 1 || originalCount != 0 || len(item.UploadedParts) != 1 || item.PlayableCount != 1 || !strings.HasSuffix(item.PlayableName, ".mp3") || result.MessageID != 100 {
+		t.Fatalf("expected one independent MP3 only: audio=%d original=%d playable=%d count=%d name=%s result=%+v", audioCount, originalCount, len(item.UploadedParts), item.PlayableCount, item.PlayableName, result)
 	}
 }
 
@@ -206,6 +186,7 @@ func TestExistingOriginalRecordingUpgradesWithoutReuploadingRawParts(t *testing.
 	}
 	var updated struct {
 		Title       string `json:"title"`
+		FileName    string `json:"file_name"`
 		TelegramURL string `json:"telegram_url"`
 		MessageID   int64  `json:"message_id"`
 	}
@@ -242,7 +223,7 @@ func TestExistingOriginalRecordingUpgradesWithoutReuploadingRawParts(t *testing.
 	if err := client.processItem(context.Background(), item, nil); err != nil {
 		t.Fatal(err)
 	}
-	if item.Status != "已更新可播放版" || audioCount != 1 || rawCount != 0 || patchCount != 1 || updated.Title != "錄音 117"+playableTitleSuffix || updated.MessageID != 101 || updated.TelegramURL != "https://t.me/c/1234567890/101" {
+	if item.Status != "已更新可播放版" || audioCount != 1 || rawCount != 0 || patchCount != 1 || updated.Title != "錄音 117"+playableTitleSuffix || !strings.HasSuffix(updated.FileName, ".listen001of001.mp3") || updated.MessageID != 101 || updated.TelegramURL != "https://t.me/c/1234567890/101" {
 		t.Fatalf("existing recording upgrade failed: status=%s audio=%d raw=%d patch=%d row=%+v", item.Status, audioCount, rawCount, patchCount, updated)
 	}
 }

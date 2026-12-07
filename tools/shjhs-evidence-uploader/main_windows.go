@@ -298,7 +298,7 @@ func beginUpload() {
 		}()
 		client := &APIClient{Config: config, UpgradeExisting: upgradeExisting}
 		if upgradeExisting {
-			appendLog("ℹ️ 將更新已存在的大型錄音為可播放 MP3，並保留原始 Telegram 備份。")
+			appendLog("ℹ️ 將已存在的錄音索引更新至新的可播放 MP3；Telegram 上的舊訊息不會刪除。")
 		}
 		appendLog("🔎 上傳前確認 Bot 與目標群組…")
 		info, err := client.checkTelegramChat(ctx)
@@ -320,9 +320,7 @@ func beginUpload() {
 			}
 			item.Error = ""
 			appendLog(fmt.Sprintf("⏳ [%d/%d] %s → %s", index+1, len(model.items), item.Name, recordingDate(item)))
-			if item.Size > telegramPartSize {
-				appendLog("ℹ️ 大檔會先由本機轉成可直接播放的 MP3 分段，再備份原始無損分段；轉檔可能需要一些時間。")
-			}
+			appendLog("ℹ️ 本機轉成可獨立播放的 MP3；僅上傳 MP3，不上傳需合併的原始分段。")
 			mainWindow.Synchronize(func() {
 				model.PublishRowsChanged(index, index)
 				statusLabel.SetText(fmt.Sprintf("處理中 %d/%d：%s", index+1, len(model.items), item.Name))
@@ -447,7 +445,7 @@ func main() {
 					}
 				}},
 			}},
-			CheckBox{AssignTo: &upgradeCheck, Text: "更新已存在的大型錄音為可播放 MP3（保留原始備份）"},
+			CheckBox{AssignTo: &upgradeCheck, Text: "更新已存在的錄音索引為可播放 MP3（舊 Telegram 訊息保留）"},
 			Label{AssignTo: &statusLabel, Text: "尚未選取檔案"},
 			TableView{
 				AssignTo: &tableView, Model: model, AlternatingRowBG: true, LastColumnStretched: true,
