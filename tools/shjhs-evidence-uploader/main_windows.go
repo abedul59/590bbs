@@ -70,6 +70,7 @@ var (
 	folderButton       *walk.PushButton
 	singleButton       *walk.PushButton
 	checkButton        *walk.PushButton
+	upgradeCheck       *walk.CheckBox
 	uploadButton       *walk.PushButton
 	clearButton        *walk.PushButton
 	cancelButton       *walk.PushButton
@@ -136,6 +137,7 @@ func setBusy(busy bool) {
 	folderButton.SetEnabled(!busy)
 	singleButton.SetEnabled(!busy)
 	checkButton.SetEnabled(!busy)
+	upgradeCheck.SetEnabled(!busy)
 	uploadButton.SetEnabled(!busy && len(model.items) > 0)
 	clearButton.SetEnabled(!busy && len(model.items) > 0)
 	cancelButton.SetEnabled(busy)
@@ -280,6 +282,7 @@ func beginUpload() {
 	if !ok || len(model.items) == 0 {
 		return
 	}
+	upgradeExisting := upgradeCheck.Checked()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelUpload = cancel
 	setBusy(true)
@@ -293,7 +296,10 @@ func beginUpload() {
 				cancelUpload = nil
 			})
 		}()
-		client := &APIClient{Config: config}
+		client := &APIClient{Config: config, UpgradeExisting: upgradeExisting}
+		if upgradeExisting {
+			appendLog("ℹ️ 將更新已存在的大型錄音為可播放 MP3，並保留原始 Telegram 備份。")
+		}
 		appendLog("🔎 上傳前確認 Bot 與目標群組…")
 		info, err := client.checkTelegramChat(ctx)
 		if err != nil {
@@ -308,14 +314,14 @@ func beginUpload() {
 				appendLog("⏹️ 已取消後續上傳。")
 				break
 			}
-			if item.Status == "完成" || item.Status == "已存在，略過" {
+			if item.Status == "完成" || item.Status == "已存在，略過" || item.Status == "已更新可播放版" {
 				completed++
 				continue
 			}
 			item.Error = ""
 			appendLog(fmt.Sprintf("⏳ [%d/%d] %s → %s", index+1, len(model.items), item.Name, recordingDate(item)))
 			if item.Size > telegramPartSize {
-				appendLog(fmt.Sprintf("ℹ️ 檔案超過 Telegram 單檔限制，將分成 %d 段上傳（每段最多 45 MiB）。", (item.Size+telegramPartSize-1)/telegramPartSize))
+				appendLog("ℹ️ 大檔會先由本機轉成可直接播放的 MP3 分段，再備份原始無損分段；轉檔可能需要一些時間。")
 			}
 			mainWindow.Synchronize(func() {
 				model.PublishRowsChanged(index, index)
@@ -337,6 +343,8 @@ func beginUpload() {
 				completed++
 				if item.Status == "已存在，略過" {
 					appendLog("⏭️ 已有相同 SHA-256，略過：" + item.Name)
+				} else if item.Status == "已更新可播放版" {
+					appendLog("✅ 已更新網站索引為可播放錄音：" + item.Name)
 				} else {
 					appendLog(fmt.Sprintf("✅ 已歸檔至 %s：%s", recordingDate(item), item.Name))
 				}
@@ -439,6 +447,7 @@ func main() {
 					}
 				}},
 			}},
+			CheckBox{AssignTo: &upgradeCheck, Text: "更新已存在的大型錄音為可播放 MP3（保留原始備份）"},
 			Label{AssignTo: &statusLabel, Text: "尚未選取檔案"},
 			TableView{
 				AssignTo: &tableView, Model: model, AlternatingRowBG: true, LastColumnStretched: true,

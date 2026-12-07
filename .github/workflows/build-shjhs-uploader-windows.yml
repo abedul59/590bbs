@@ -37,8 +37,24 @@ jobs:
           & "$(go env GOPATH)\bin\rsrc.exe" -manifest app.exe.manifest -o rsrc_windows_amd64.syso
           & "$(go env GOPATH)\bin\rsrc.exe" -manifest app.exe.manifest -o merger/rsrc_windows_amd64.syso
 
+      - name: Bundle FFmpeg for local playable segments
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-win64.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-win64"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $binary = Get-ChildItem $extract -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $license = Get-ChildItem $extract -Recurse -File -Filter LICENSE.txt | Select-Object -First 1
+          if (!$binary -or !$license) { throw "FFmpeg package is incomplete" }
+          Copy-Item $binary.FullName ffmpeg.exe
+          Copy-Item $license.FullName FFMPEG_LICENSE.txt
+
       - name: Test
-        run: go test ./...
+        shell: pwsh
+        run: |
+          $env:SHJHS_FFMPEG_PATH = (Resolve-Path ffmpeg.exe).Path
+          go test ./...
 
       - name: Build GUI executable
         run: go build -trimpath -ldflags="-H windowsgui -s -w" -o SHJHS_Evidence_Uploader.exe .
@@ -49,7 +65,7 @@ jobs:
       - name: Create portable package
         shell: pwsh
         run: |
-          Compress-Archive -Path SHJHS_Evidence_Uploader.exe,config.example.json,README.md -DestinationPath SHJHS_Evidence_Uploader_Windows.zip -Force
+          Compress-Archive -Path SHJHS_Evidence_Uploader.exe,ffmpeg.exe,FFMPEG_LICENSE.txt,config.example.json,README.md -DestinationPath SHJHS_Evidence_Uploader_Windows.zip -Force
           Compress-Archive -Path merger/SHJHS_Evidence_Merger.exe,merger/README.md -DestinationPath merger/SHJHS_Evidence_Merger_Windows.zip -Force
 
       - uses: actions/upload-artifact@v4
