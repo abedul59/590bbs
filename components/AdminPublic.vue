@@ -91,6 +91,12 @@
             <label class="flex items-center gap-2 cursor-pointer"><input v-model="newPost.is_important" type="checkbox" class="w-4 h-4 text-red-600 rounded"><span class="text-sm font-bold text-red-600">🔥 標記為重要</span></label>
           </div>
 
+          <label v-if="isGradeCategory(newPost.category)" class="block text-sm text-gray-600">年級（選填）
+            <select v-model="newPostGrade" class="mt-1 w-full rounded border border-gray-300 bg-white p-2 md:w-1/3">
+              <option value="">不分類</option><option value="7">七年級</option><option value="8">八年級</option><option value="9">九年級</option>
+            </select>
+          </label>
+
           <div>
             <label class="block text-sm text-gray-600 mb-1">內容說明</label>
             <textarea v-model="newPost.description" placeholder="簡單描述一下..." :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none rows-2', themeObj.ring]"></textarea>
@@ -144,6 +150,12 @@
           </div>
         </div>
 
+        <label v-if="isGradeCategory(editingPost.category)" class="block text-sm text-gray-600">年級（選填）
+          <select v-model="editingPostGrade" class="mt-1 w-full rounded border border-gray-300 bg-white p-2 md:w-1/3">
+            <option value="">不分類</option><option value="7">七年級</option><option value="8">八年級</option><option value="9">九年級</option>
+          </select>
+        </label>
+
         <div class="flex gap-4">
           <label class="flex items-center gap-2 cursor-pointer"><input v-model="editingPost.is_pinned" type="checkbox" class="w-4 h-4 text-blue-600 rounded"><span class="text-sm font-bold text-yellow-600">📌 置頂</span></label>
           <label class="flex items-center gap-2 cursor-pointer"><input v-model="editingPost.is_important" type="checkbox" class="w-4 h-4 text-red-600 rounded"><span class="text-sm font-bold text-red-600">🔥 重要</span></label>
@@ -176,14 +188,24 @@
         </div>
       </div>
 
+      <div class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+        <span class="font-bold text-gray-700">已選 {{ selectedPostIds.length }} 筆</span>
+        <button type="button" @click="selectAllPosts" class="rounded border bg-white px-3 py-1.5">全選本分類</button>
+        <button type="button" @click="selectedPostIds = []" class="rounded border bg-white px-3 py-1.5">全部不選</button>
+        <button type="button" :disabled="!selectedPostIds.length || bulkSaving" @click="clearSelectedFlags('is_pinned')" class="rounded border border-yellow-300 bg-yellow-50 px-3 py-1.5 text-yellow-800 disabled:opacity-50">取消所選置頂</button>
+        <button type="button" :disabled="!selectedPostIds.length || bulkSaving" @click="clearSelectedFlags('is_important')" class="rounded border border-red-300 bg-red-50 px-3 py-1.5 text-red-800 disabled:opacity-50">取消所選重要</button>
+        <button type="button" :disabled="!selectedPostIds.length || bulkSaving" @click="clearSelectedFlags('both')" class="rounded border border-gray-300 bg-white px-3 py-1.5 disabled:opacity-50">兩者都取消</button>
+      </div>
       <ul class="space-y-3 max-h-[500px] overflow-y-auto pr-2">
         <li v-for="item in filteredSortedPosts" :key="item.id" class="flex flex-col md:flex-row justify-between md:items-center p-3 rounded-lg border shadow-sm hover:shadow-md transition-shadow" :class="isBulletinHidden(item) ? 'border-gray-300 bg-gray-100 opacity-70' : (item.is_important ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-white')">
+          <label class="mr-3 flex items-center gap-1 text-xs text-gray-600"><input v-model="selectedPostIds" type="checkbox" :value="item.id" :aria-label="`選取公告：${item.title}`">選取</label>
           <div class="flex flex-col mb-2 md:mb-0">
             <div class="flex items-center gap-2 flex-wrap">
               <span v-if="item.is_pinned" class="bg-yellow-400 text-white text-[10px] px-1.5 py-0.5 rounded">📌</span>
               <span v-if="item.is_important" class="bg-red-500 text-white text-[10px] px-1.5 py-0.5 rounded">🔥</span>
               <span v-if="isBulletinHidden(item)" class="bg-gray-600 text-white text-[10px] px-1.5 py-0.5 rounded">🙈 已從首頁隱藏</span>
               <span class="bg-gray-200 text-gray-700 text-xs font-bold px-2 py-0.5 rounded whitespace-nowrap">{{ item.category }}</span>
+              <span v-if="getBulletinGrade(item.links)" class="rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-700">{{ getBulletinGrade(item.links) }} 年級</span>
               <span class="font-bold text-gray-800 text-base" :class="{'text-red-700': item.is_important}">{{ item.title }}</span>
             </div>
             <div class="flex flex-col text-xs text-gray-500 mt-1 gap-1">
@@ -211,6 +233,7 @@ import { ref, computed, onMounted } from 'vue'
 import { themeConfig } from '@/utils/theme'
 import { getVisibleBulletinLinks, isBulletinHidden, setBulletinHidden } from '@/utils/bulletinVisibility'
 import { getPresentationLink, keepPresentationLink, newPresentationLink } from '@/utils/localPresentation'
+import { isGradeCategory, getBulletinGrade, setBulletinGrade } from '@/utils/bulletinGrade'
 
 const props = defineProps({
   adminPassword: { type: String, default: '' }
@@ -326,7 +349,11 @@ const activePublicTab = ref('todos')
 const postSort = ref('newest')
 const getEmptyPost = () => ({ title: '', description: '', url: '', category: '', is_important: false, is_pinned: false, links: [] })
 const newPost = ref(getEmptyPost()) 
+const newPostGrade = ref('')
 const editingPost = ref(null)
+const editingPostGrade = ref('')
+const selectedPostIds = ref([])
+const bulkSaving = ref(false)
 const createLocalSlides = ref(true)
 const savingPost = ref(false)
 const createdPresentationUrl = ref('')
@@ -347,6 +374,7 @@ const loadPosts = async () => {
 const selectCategoryTab = (category) => {
   activePublicTab.value = category
   newPost.value.category = category
+  selectedPostIds.value = []
 }
 
 const filteredSortedPosts = computed(() => {
@@ -363,6 +391,21 @@ const filteredSortedPosts = computed(() => {
   })
 })
 
+const selectAllPosts = () => { selectedPostIds.value = filteredSortedPosts.value.map(post => post.id) }
+const clearSelectedFlags = async (flag) => {
+  const visibleIds = new Set(filteredSortedPosts.value.map(post => post.id))
+  const ids = selectedPostIds.value.filter(id => visibleIds.has(id))
+  if (!ids.length) return
+  bulkSaving.value = true
+  const changes = flag === 'both' ? { is_pinned: false, is_important: false } : { [flag]: false }
+  const { error } = await supabase.from('bulletins').update(changes).in('id', ids)
+  bulkSaving.value = false
+  if (error) return alert(`批次更新失敗：${error.message}`)
+  posts.value = posts.value.map(post => ids.includes(post.id) ? { ...post, ...changes } : post)
+  selectedPostIds.value = []
+  alert(`已更新 ${ids.length} 筆公告。`)
+}
+
 const addPost = async () => {
   if (!newPost.value.title || (!createLocalSlides.value && !newPost.value.url)) return alert('標題必填；若不建立站內簡報，主要網址也必填！')
   if (!newPost.value.category) return alert('請選擇前台分類！')
@@ -377,7 +420,7 @@ const addPost = async () => {
       presentationId = presentation.id
       presentationUrl = presentation.editUrl
     }
-    const payload = { ...newPost.value, url: presentationUrl || newPost.value.url, links: [...newPost.value.links, ...(presentationId ? [newPresentationLink(presentationId)] : [])] }
+    const payload = { ...newPost.value, url: presentationUrl || newPost.value.url, links: setBulletinGrade([...newPost.value.links, ...(presentationId ? [newPresentationLink(presentationId)] : [])], isGradeCategory(newPost.value.category) ? newPostGrade.value : '') }
     const { error } = await supabase.from('bulletins').insert([payload])
     if (error) throw error
   } catch (error) {
@@ -397,6 +440,7 @@ const addPost = async () => {
   activePublicTab.value = publishedCategory
   newPost.value = getEmptyPost()
   newPost.value.category = publishedCategory
+  newPostGrade.value = ''
   loadPosts() 
 }
 
@@ -415,6 +459,7 @@ const deletePost = async (id) => {
 }
 
 const startEdit = (post) => {
+  editingPostGrade.value = getBulletinGrade(post.links)
   editingPost.value = JSON.parse(JSON.stringify({
     ...post,
     links: getVisibleBulletinLinks(post),
@@ -427,7 +472,7 @@ const saveEdit = async () => {
   const { id, title, description, url, category, is_important, is_pinned, links, _was_hidden } = editingPost.value
   const { data: latest, error: readError } = await supabase.from('bulletins').select('links').eq('id', id).single()
   if (readError) return alert(`讀取簡報資料失敗：${readError.message}`)
-  const storedLinks = setBulletinHidden({ links: keepPresentationLink(latest.links, links) }, Boolean(_was_hidden))
+  const storedLinks = setBulletinHidden({ links: setBulletinGrade(keepPresentationLink(latest.links, links), isGradeCategory(category) ? editingPostGrade.value : '') }, Boolean(_was_hidden))
   const { error } = await supabase.from('bulletins').update({ title, description, url, category, is_important, is_pinned, links: storedLinks }).eq('id', id)
   if (error) return alert(`更新失敗：${error.message}`)
   alert('更新成功！')
