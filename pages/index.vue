@@ -13,7 +13,7 @@
     <div class="flex justify-center space-x-2 md:space-x-4 mt-6 mb-6 flex-wrap gap-y-3">
       <button 
         v-for="cat in categories" :key="cat.id"
-        @click="activeCategory = cat.name"
+        @click="selectCategory(cat.name)"
         :class="activeCategory === cat.name ? [themeObj.bg, 'text-white shadow-md'] : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'"
         class="px-5 py-2.5 md:px-6 md:py-3 rounded-full font-bold text-sm md:text-base transition-all duration-300 flex items-center gap-2"
       >
@@ -21,6 +21,13 @@
       </button>
       <div v-if="categories.length === 0" class="text-sm text-gray-400">目前尚無分類，請至後台新增。</div>
     </div>
+
+    <nav v-if="isGradeCategory(activeCategory)" class="mb-6 flex flex-wrap justify-center gap-2" aria-label="年級分類">
+      <button v-for="option in gradeTabs" :key="option.value" type="button" @click="activeGrade = option.value"
+        :aria-current="activeGrade === option.value ? 'page' : undefined"
+        :class="activeGrade === option.value ? [themeObj.bg, 'text-white'] : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'"
+        class="rounded-full px-4 py-2 text-sm font-bold shadow-sm">{{ option.label }}</button>
+    </nav>
 
     <div class="mb-8 max-w-2xl mx-auto bg-blue-50 border border-blue-200 p-4 md:p-6 rounded-2xl shadow-sm text-center flex flex-col items-center justify-center animate-fade-in relative overflow-hidden">
       <div class="absolute top-0 right-0 -mt-4 -mr-4 text-blue-200 opacity-30 text-8xl pointer-events-none">✨</div>
@@ -59,6 +66,11 @@
             </select>
             <input v-model="editingPost.title" type="text" class="border border-gray-300 p-2 rounded flex-1" aria-label="文章標題">
           </div>
+          <label v-if="isGradeCategory(editingPost.category)" class="block text-sm text-gray-700">年級（選填）
+            <select v-model="editingGrade" class="ml-2 rounded border border-gray-300 bg-white p-2">
+              <option value="">不分類</option><option value="7">七年級</option><option value="8">八年級</option><option value="9">九年級</option>
+            </select>
+          </label>
           <textarea v-model="editingPost.description" rows="3" class="border border-gray-300 p-2 rounded w-full" aria-label="文章內容"></textarea>
           <input v-model="editingPost.url" type="url" class="border border-gray-300 p-2 rounded w-full" aria-label="主要網址">
           <div class="flex flex-wrap gap-4">
@@ -86,6 +98,7 @@
           <div class="text-xs text-gray-400 mb-2 flex items-center gap-1 font-mono">
             🕒 {{ formatDate(item.created_at) }}
           </div>
+          <span v-if="getBulletinGrade(item.links)" class="mb-2 inline-block rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700">{{ getBulletinGrade(item.links) }} 年級</span>
           
           <h5 :class="['text-xl font-bold tracking-tight transition-colors duration-300 mb-2 pr-10', item.is_important ? 'text-red-700' : 'text-gray-900', themeObj.hoverText]">
             {{ item.title }}
@@ -166,6 +179,7 @@ import { themeConfig } from '@/utils/theme'
 import { getTodayPassword } from '@/utils/auth'
 import { getVisibleBulletinLinks, isBulletinHidden } from '@/utils/bulletinVisibility'
 import { getPresentationLink, keepPresentationLink } from '@/utils/localPresentation'
+import { isGradeCategory, getBulletinGrade, setBulletinGrade } from '@/utils/bulletinGrade'
 
 const supabase = useSupabaseClient()
 const dayjs = useDayjs()
@@ -173,8 +187,15 @@ const currentTheme = useState('currentTheme')
 const themeObj = computed(() => themeConfig[currentTheme.value] || themeConfig.purple)
 
 const activeCategory = ref('')
+const activeGrade = ref('all')
+const gradeTabs = [
+  { value: 'all', label: '全部' }, { value: '7', label: '七年級' }, { value: '8', label: '八年級' },
+  { value: '9', label: '九年級' }, { value: 'none', label: '未分類' }
+]
+const selectCategory = (category) => { activeCategory.value = category; activeGrade.value = 'all' }
 const teacherAuthorized = ref(false)
 const editingPost = ref(null)
+const editingGrade = ref('')
 const savingPost = ref(false)
 const teacherPasswordDialogOpen = ref(false)
 const teacherPassword = ref('')
@@ -227,6 +248,7 @@ const submitTeacherPassword = async () => {
 const beginEdit = (post) => {
   requestTeacherAuthorization(() => {
     editingPost.value = JSON.parse(JSON.stringify({ ...post, links: getVisibleBulletinLinks(post) }))
+    editingGrade.value = getBulletinGrade(post.links)
   })
 }
 
@@ -239,7 +261,7 @@ const savePost = async () => {
   const { id, title, description, url, category, is_important, is_pinned, links } = editingPost.value
   const { data: latest, error: readError } = await supabase.from('bulletins').select('links').eq('id', id).single()
   if (readError) { savingPost.value = false; window.alert(`讀取簡報資料失敗：${readError.message}`); return }
-  const payload = { title, description, url, category, is_important, is_pinned, links: keepPresentationLink(latest.links, links) }
+  const payload = { title, description, url, category, is_important, is_pinned, links: setBulletinGrade(keepPresentationLink(latest.links, links), isGradeCategory(category) ? editingGrade.value : '') }
   const { error } = await supabase.from('bulletins').update(payload).eq('id', id)
   savingPost.value = false
   if (error) {
@@ -277,7 +299,7 @@ const openQuickCreate = () => {
 
 const handleQuickPostCreated = (post) => {
   bulletins.value = [post, ...(bulletins.value || [])]
-  activeCategory.value = post.category
+  selectCategory(post.category)
 }
 
 // ====== 🌟 極速背景打卡與保活邏輯 ======
@@ -370,7 +392,8 @@ const formatDate = (dateString) => {
 
 const filteredBulletins = computed(() => {
   if (!bulletins.value) return []
-  let filtered = bulletins.value.filter(b => b.category === activeCategory.value && !isBulletinHidden(b))
+  let filtered = bulletins.value.filter(b => b.category === activeCategory.value && !isBulletinHidden(b) &&
+    (activeGrade.value === 'all' || (activeGrade.value === 'none' ? !getBulletinGrade(b.links) : getBulletinGrade(b.links) === activeGrade.value)))
   
   return filtered.sort((a, b) => {
     if (a.is_pinned !== b.is_pinned) {

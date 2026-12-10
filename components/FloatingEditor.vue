@@ -60,7 +60,7 @@
 
         <span class="text-gray-300 mx-1">|</span>
 
-        <button v-for="count in [10, 20, 25, 50]" :key="count" @mousedown.prevent @click="insertNumberedColumns(count)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" :title="`雙欄編號 1–${count}；內容自動縮放至一頁`">雙欄 1–{{ count }}</button>
+        <button v-for="count in [10, 20, 25]" :key="count" @mousedown.prevent @click="insertNumberedColumns(count)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" :title="`雙欄編號 1–${count}；內容自動縮放至一頁`">雙欄 1–{{ count }}</button>
 
         <button @mousedown.prevent @click="clearAll" class="bg-white border border-red-200 rounded px-2 py-1 text-xs font-bold text-red-700 shadow-sm" title="清除目前存檔的編輯內容，可按回到上一步復原">全部清除</button>
         <button @mousedown.prevent @click="undoEdit" :disabled="!canUndo" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-gray-700 shadow-sm disabled:opacity-40" title="回到上一步（Ctrl+Z）">↶ 回到上一步</button>

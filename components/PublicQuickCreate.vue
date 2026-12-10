@@ -39,6 +39,12 @@
           </label>
         </div>
 
+        <label v-if="isGradeCategory(newPost.category)" class="block text-sm font-bold text-gray-700">年級（選填）
+          <select v-model="newPostGrade" class="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2.5 font-normal">
+            <option value="">不分類</option><option value="7">七年級</option><option value="8">八年級</option><option value="9">九年級</option>
+          </select>
+        </label>
+
         <div class="flex flex-wrap gap-5">
           <label class="flex cursor-pointer items-center gap-2 text-sm font-bold text-yellow-700"><input v-model="newPost.is_pinned" type="checkbox" class="h-4 w-4">📌 置頂公告</label>
           <label class="flex cursor-pointer items-center gap-2 text-sm font-bold text-red-600"><input v-model="newPost.is_important" type="checkbox" class="h-4 w-4">🔥 標記重要</label>
@@ -103,6 +109,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { themeConfig } from '@/utils/theme'
 import { newPresentationLink } from '@/utils/localPresentation'
+import { isGradeCategory, setBulletinGrade } from '@/utils/bulletinGrade'
 
 const props = defineProps({
   categories: { type: Array, default: () => [] },
@@ -122,6 +129,7 @@ const createLocalSlides = ref(true)
 
 const emptyPost = () => ({ title: '', description: '', url: '', category: props.categories[0]?.name || '', is_important: false, is_pinned: false, links: [] })
 const newPost = reactive(emptyPost())
+const newPostGrade = ref('')
 const newTodo = reactive({ content: '', url: '', due_date: '' })
 
 watch(() => props.categories, (categories) => {
@@ -152,13 +160,14 @@ const addBulletin = async () => {
     const payload = {
       ...newPost,
       url: presentationUrl || newPost.url,
-      links: [...newPost.links.filter(link => link.name || link.url), ...(presentationId ? [newPresentationLink(presentationId)] : [])]
+      links: setBulletinGrade([...newPost.links.filter(link => link.name || link.url), ...(presentationId ? [newPresentationLink(presentationId)] : [])], isGradeCategory(newPost.category) ? newPostGrade.value : '')
     }
     const { data, error } = await supabase.from('bulletins').insert([payload]).select().single()
     if (error) throw error
     emit('post-created', data)
     const category = newPost.category
     Object.assign(newPost, emptyPost(), { category })
+    newPostGrade.value = ''
     createdPresentationUrl.value = presentationUrl
     successMessage.value = presentationUrl ? '公告與站內簡報已建立，投影片保存在資料庫中。' : '公告已發布並顯示於首頁。'
   } catch (error) {
