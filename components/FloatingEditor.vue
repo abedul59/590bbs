@@ -62,6 +62,10 @@
 
         <button v-for="count in [10, 20, 25, 50]" :key="count" @mousedown.prevent @click="insertNumberedColumns(count)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" :title="`雙欄編號 1–${count}；內容自動縮放至一頁`">雙欄 1–{{ count }}</button>
 
+        <button @mousedown.prevent @click="clearAll" class="bg-white border border-red-200 rounded px-2 py-1 text-xs font-bold text-red-700 shadow-sm" title="清除目前存檔的編輯內容，可按回到上一步復原">全部清除</button>
+        <button @mousedown.prevent @click="undoEdit" :disabled="!canUndo" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-gray-700 shadow-sm disabled:opacity-40" title="回到上一步（Ctrl+Z）">↶ 回到上一步</button>
+        <button @mousedown.prevent @click="redoEdit" :disabled="!canRedo" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-gray-700 shadow-sm disabled:opacity-40" title="取消回到上一步（Ctrl+Y）">↷ 取消回到上一步</button>
+
         <span class="text-gray-300 mx-1">|</span>
 
         <button @mousedown.prevent @click="exec('justifyLeft')" :class="[activeStates.alignLeft ? 'bg-gray-300 shadow-inner' : 'bg-white', 'p-1.5 rounded border border-gray-200 shadow-sm']" title="靠左">⬅️</button>
@@ -105,10 +109,11 @@
           ref="editorRef"
           contenteditable="true"
           :class="[
-            'min-h-full p-6 focus:outline-none prose max-w-none text-gray-800 editor-content',
+            'min-h-full p-4 focus:outline-none text-gray-800 editor-content',
             isFullscreen ? 'text-xl lg:text-2xl' : 'text-sm'
           ]"
           @input="onInput"
+          @keydown="handleHistoryKeydown"
           @keyup="checkFormatting"
           @mouseup="checkFormatting"
         ></div>
@@ -141,8 +146,68 @@ const currentNoteId = ref(null)
 const displayedNoteId = ref(null)
 const hasUnsavedChanges = ref(false)
 const selectedFontSize = ref('3')
+const canUndo = ref(false)
+const canRedo = ref(false)
+let historyEntries = ['']
+let historyIndex = 0
 let resizeObserver
 let fitFrame = 0
+
+const updateHistoryButtons = () => {
+  canUndo.value = historyIndex > 0
+  canRedo.value = historyIndex < historyEntries.length - 1
+}
+
+const resetHistory = (html = '') => {
+  historyEntries = [html]
+  historyIndex = 0
+  updateHistoryButtons()
+}
+
+const recordHistory = () => {
+  const html = editorRef.value?.innerHTML ?? ''
+  if (html === historyEntries[historyIndex]) return
+  historyEntries = historyEntries.slice(0, historyIndex + 1)
+  historyEntries.push(html)
+  if (historyEntries.length > 100) historyEntries.shift()
+  historyIndex = historyEntries.length - 1
+  updateHistoryButtons()
+  hasUnsavedChanges.value = true
+  scheduleFit()
+}
+
+const restoreHistory = (index) => {
+  if (!editorRef.value || index < 0 || index >= historyEntries.length) return
+  historyIndex = index
+  editorRef.value.innerHTML = historyEntries[index]
+  hasUnsavedChanges.value = true
+  updateHistoryButtons()
+  editorRef.value.focus()
+  scheduleFit()
+}
+
+const undoEdit = () => restoreHistory(historyIndex - 1)
+const redoEdit = () => restoreHistory(historyIndex + 1)
+
+const clearAll = () => {
+  if (!editorRef.value || !editorRef.value.innerHTML) return
+  editorRef.value.innerHTML = ''
+  recordHistory()
+  editorRef.value.focus()
+}
+
+const handleHistoryKeydown = (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  const key = event.key.toLowerCase()
+  if (key === 'z') {
+    event.preventDefault()
+    if (event.shiftKey) redoEdit()
+    else undoEdit()
+  } else if (key === 'y') {
+    event.preventDefault()
+    redoEdit()
+  }
+}
 
 const twoDigits = (value) => String(value).padStart(2, '0')
 const timestampName = (date = new Date()) => `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}_${twoDigits(date.getHours())}-${twoDigits(date.getMinutes())}-${twoDigits(date.getSeconds())}`
@@ -155,7 +220,13 @@ const fitEditorContent = () => {
   const fits = (scale) => {
     editor.style.width = `${(viewport.clientWidth - 2) / scale}px`
     editor.style.transform = `scale(${scale})`
-    return editor.scrollHeight * scale <= viewport.clientHeight + 1 && editor.scrollWidth * scale <= viewport.clientWidth + 1
+    const editorBounds = editor.getBoundingClientRect()
+    const layoutBounds = editor.querySelector('[data-numbered-columns]')?.getBoundingClientRect()
+    const viewportBounds = viewport.getBoundingClientRect()
+    return editor.scrollHeight * scale <= viewport.clientHeight + 1
+      && editor.scrollWidth * scale <= viewport.clientWidth + 1
+      && editorBounds.bottom <= viewportBounds.bottom + 1
+      && (!layoutBounds || (layoutBounds.bottom <= viewportBounds.bottom + 1 && layoutBounds.right <= viewportBounds.right + 1))
   }
   if (fits(1)) return
   let smallest = 0.03
@@ -211,8 +282,7 @@ const exec = (command, value = null) => {
   editorRef.value.focus()
   document.execCommand(command, false, value)
   checkFormatting()
-  hasUnsavedChanges.value = true
-  scheduleFit()
+  recordHistory()
 }
 
 const insertNumberedColumns = async (count) => {
@@ -222,12 +292,21 @@ const insertNumberedColumns = async (count) => {
   const leftCount = Math.ceil(count / 2)
   const fontSize = count <= 20 ? '3rem' : count <= 25 ? '2.4rem' : '1.8rem'
   selectedFontSize.value = count <= 20 ? '7' : count <= 25 ? '5' : '3'
-  const cell = number => `<td style="width:50%;vertical-align:middle;border:1px solid #d1d5db;padding:2px 8px;overflow-wrap:anywhere"><strong>${number}.</strong>&nbsp;</td>`
+  const cell = number => `<td style="width:50%;vertical-align:middle;text-align:left;border:1px solid #d1d5db;padding:1px 6px;overflow-wrap:anywhere"><strong>${number}.</strong>&nbsp;</td>`
   const rows = Array.from({ length: leftCount }, (_, index) => `<tr>${cell(index + 1)}${index + leftCount + 1 <= count ? cell(index + leftCount + 1) : '<td style="width:50%;border:1px solid #d1d5db"></td>'}</tr>`).join('')
   editorRef.value.focus()
-  document.execCommand('insertHTML', false, `<table data-numbered-columns="${count}" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:${fontSize};line-height:1.08;margin:0"><tbody>${rows}</tbody></table>`)
-  hasUnsavedChanges.value = true
-  scheduleFit()
+  editorRef.value.innerHTML = `<table data-numbered-columns="${count}" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:${fontSize};line-height:1.08;margin:0;text-align:left"><colgroup><col style="width:50%"><col style="width:50%"></colgroup><tbody>${rows}</tbody></table>`
+  const firstCell = editorRef.value.querySelector('td')
+  if (firstCell) {
+    const range = document.createRange()
+    range.selectNodeContents(firstCell)
+    range.collapse(false)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+  recordHistory()
+  checkFormatting()
 }
 
 // 🌟 行距處理邏輯
@@ -243,8 +322,7 @@ const applyLineHeight = (value) => {
     // 尋找最近的區塊元素 (如 div, p) 或直接套用在編輯器容器上
     const block = container.closest('div, p') || editorRef.value
     block.style.lineHeight = value
-    hasUnsavedChanges.value = true
-    scheduleFit()
+    recordHistory()
   }
 }
 
@@ -308,6 +386,7 @@ const renderCurrentNote = async () => {
       editorRef.value.innerHTML = currentNote.content || ''
       displayedNoteId.value = currentNote.id
       hasUnsavedChanges.value = false
+      resetHistory(editorRef.value.innerHTML)
       checkFormatting()
       scheduleFit()
     }
@@ -381,9 +460,8 @@ const saveContent = async (noteId = currentNoteId.value) => {
 }
 
 const onInput = () => {
-  hasUnsavedChanges.value = true
+  recordHistory()
   checkFormatting()
-  scheduleFit()
 }
 </script>
 
