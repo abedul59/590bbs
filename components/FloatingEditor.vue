@@ -29,12 +29,12 @@
       ]"
     >
       <div class="bg-indigo-50 p-2 border-b border-indigo-100 flex flex-wrap items-center gap-2">
-        <span class="text-indigo-800 font-bold ml-2 text-sm">📁 分類：</span>
-        <select v-model="currentNoteId" @change="switchNote" class="border border-indigo-200 rounded p-1 text-sm bg-white font-bold text-gray-700 max-w-[120px] truncate focus:outline-none">
+        <span class="text-indigo-800 font-bold ml-2 text-sm">📁 存檔：</span>
+        <select v-model="currentNoteId" @change="switchNote" class="border border-indigo-200 rounded p-1 text-sm bg-white font-bold text-gray-700 w-[220px] sm:w-[300px] max-w-[65vw] truncate focus:outline-none">
           <option v-for="note in notesList" :key="note.id" :value="note.id">{{ note.title }}</option>
         </select>
         
-        <button @click="createNewNote" class="text-xs bg-white border border-indigo-200 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100 shadow-sm font-bold transition">➕</button>
+        <button @click="createNewNote()" class="text-xs bg-white border border-indigo-200 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100 shadow-sm font-bold transition">➕</button>
         <button @click="renameNote" class="text-xs bg-white border border-indigo-200 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100 shadow-sm font-bold transition">✏️ 改名</button>
         <button @click="deleteNote" class="text-xs bg-white border border-red-200 text-red-600 px-2 py-1 rounded hover:bg-red-50 shadow-sm font-bold transition">🗑️</button>
 
@@ -60,8 +60,7 @@
 
         <span class="text-gray-300 mx-1">|</span>
 
-        <button @mousedown.prevent @click="insertNumberedColumns(10)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" title="左欄 1–5，右欄 6–10">雙欄 1–10</button>
-        <button @mousedown.prevent @click="insertNumberedColumns(20)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" title="左欄 1–10，右欄 11–20">雙欄 1–20</button>
+        <button v-for="count in [10, 20, 25, 50]" :key="count" @mousedown.prevent @click="insertNumberedColumns(count)" class="bg-white border border-gray-200 rounded px-2 py-1 text-xs font-bold text-indigo-700 shadow-sm" :title="`雙欄編號 1–${count}；內容自動縮放至一頁`">雙欄 1–{{ count }}</button>
 
         <span class="text-gray-300 mx-1">|</span>
 
@@ -82,7 +81,7 @@
           </select>
         </div>
 
-        <select @change="exec('fontSize', $event.target.value)" class="text-xs border border-gray-300 rounded p-1.5 bg-white shadow-sm focus:outline-none text-black">
+        <select v-model="selectedFontSize" @change="exec('fontSize', selectedFontSize)" class="text-xs border border-gray-300 rounded p-1.5 bg-white shadow-sm focus:outline-none text-black">
           <option value="3">中字體</option>
           <option value="1">小字體</option>
           <option value="5">大字體</option>
@@ -101,17 +100,19 @@
         </button>
       </div>
 
-      <div 
-        ref="editorRef"
-        contenteditable="true" 
-        :class="[
-          'p-6 overflow-y-auto focus:outline-none prose max-w-none text-gray-800 editor-content',
-          isFullscreen ? 'flex-1 text-xl lg:text-2xl' : 'min-h-[300px] flex-1 text-sm'
-        ]"
-        @input="onInput"
-        @keyup="checkFormatting"
-        @mouseup="checkFormatting"
-      ></div>
+      <div ref="viewportRef" :class="['flex-1 min-h-0 overflow-hidden', isFullscreen ? '' : 'min-h-[300px]']">
+        <div
+          ref="editorRef"
+          contenteditable="true"
+          :class="[
+            'min-h-full p-6 focus:outline-none prose max-w-none text-gray-800 editor-content',
+            isFullscreen ? 'text-xl lg:text-2xl' : 'text-sm'
+          ]"
+          @input="onInput"
+          @keyup="checkFormatting"
+          @mouseup="checkFormatting"
+        ></div>
+      </div>
       
       <div class="bg-gray-50 px-4 py-2 text-[10px] text-gray-400 flex justify-between border-t border-gray-200 mt-auto">
         <span>此內容與雲端同步。</span>
@@ -122,7 +123,7 @@
 </template>
 
 <script setup>
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 
 const supabase = useSupabaseClient()
 
@@ -131,6 +132,7 @@ const isVerified = ref(false)
 const isFullscreen = ref(false)
 const inputPass = ref('')
 const editorRef = ref(null)
+const viewportRef = ref(null)
 const isSaving = ref(false)
 const lastUpdated = ref('--')
 
@@ -138,6 +140,55 @@ const notesList = ref([])
 const currentNoteId = ref(null)
 const displayedNoteId = ref(null)
 const hasUnsavedChanges = ref(false)
+const selectedFontSize = ref('3')
+let resizeObserver
+let fitFrame = 0
+
+const twoDigits = (value) => String(value).padStart(2, '0')
+const timestampName = (date = new Date()) => `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}_${twoDigits(date.getHours())}-${twoDigits(date.getMinutes())}-${twoDigits(date.getSeconds())}`
+const noteLabel = (title = '') => String(title).replace(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_/, '').trim() || '紀錄'
+
+const fitEditorContent = () => {
+  const editor = editorRef.value
+  const viewport = viewportRef.value
+  if (!editor || !viewport || !viewport.clientHeight || !viewport.clientWidth) return
+  const fits = (scale) => {
+    editor.style.width = `${(viewport.clientWidth - 2) / scale}px`
+    editor.style.transform = `scale(${scale})`
+    return editor.scrollHeight * scale <= viewport.clientHeight + 1 && editor.scrollWidth * scale <= viewport.clientWidth + 1
+  }
+  if (fits(1)) return
+  let smallest = 0.03
+  let largest = 1
+  for (let attempt = 0; attempt < 14; attempt += 1) {
+    const midpoint = (smallest + largest) / 2
+    if (fits(midpoint)) smallest = midpoint
+    else largest = midpoint
+  }
+  fits(smallest * 0.995)
+}
+
+const scheduleFit = () => {
+  if (typeof window === 'undefined') return
+  window.cancelAnimationFrame(fitFrame)
+  fitFrame = window.requestAnimationFrame(fitEditorContent)
+}
+
+onMounted(() => {
+  resizeObserver = new ResizeObserver(scheduleFit)
+  if (viewportRef.value) resizeObserver.observe(viewportRef.value)
+})
+watch(viewportRef, (viewport, previous) => {
+  if (previous) resizeObserver?.unobserve(previous)
+  if (viewport) {
+    resizeObserver?.observe(viewport)
+    scheduleFit()
+  }
+})
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  if (typeof window !== 'undefined') window.cancelAnimationFrame(fitFrame)
+})
 
 const activeStates = ref({
   bold: false,
@@ -161,16 +212,22 @@ const exec = (command, value = null) => {
   document.execCommand(command, false, value)
   checkFormatting()
   hasUnsavedChanges.value = true
+  scheduleFit()
 }
 
-const insertNumberedColumns = (count) => {
+const insertNumberedColumns = async (count) => {
   if (!editorRef.value) return
-  const half = count / 2
-  const cell = number => `<td style="width:50%;vertical-align:top;border:1px solid #d1d5db;padding:6px 10px"><strong>${number}.</strong>&nbsp;</td>`
-  const rows = Array.from({ length: half }, (_, index) => `<tr>${cell(index + 1)}${cell(index + half + 1)}</tr>`).join('')
+  isFullscreen.value = true
+  await nextTick()
+  const leftCount = Math.ceil(count / 2)
+  const fontSize = count <= 20 ? '3rem' : count <= 25 ? '2.4rem' : '1.8rem'
+  selectedFontSize.value = count <= 20 ? '7' : count <= 25 ? '5' : '3'
+  const cell = number => `<td style="width:50%;vertical-align:middle;border:1px solid #d1d5db;padding:2px 8px;overflow-wrap:anywhere"><strong>${number}.</strong>&nbsp;</td>`
+  const rows = Array.from({ length: leftCount }, (_, index) => `<tr>${cell(index + 1)}${index + leftCount + 1 <= count ? cell(index + leftCount + 1) : '<td style="width:50%;border:1px solid #d1d5db"></td>'}</tr>`).join('')
   editorRef.value.focus()
-  document.execCommand('insertHTML', false, `<table style="width:100%;border-collapse:collapse;table-layout:fixed"><tbody>${rows}</tbody></table><p><br></p>`)
+  document.execCommand('insertHTML', false, `<table data-numbered-columns="${count}" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:${fontSize};line-height:1.08;margin:0"><tbody>${rows}</tbody></table>`)
   hasUnsavedChanges.value = true
+  scheduleFit()
 }
 
 // 🌟 行距處理邏輯
@@ -187,6 +244,7 @@ const applyLineHeight = (value) => {
     const block = container.closest('div, p') || editorRef.value
     block.style.lineHeight = value
     hasUnsavedChanges.value = true
+    scheduleFit()
   }
 }
 
@@ -200,8 +258,10 @@ const toggleTrigger = async () => {
   }
 }
 
-const toggleFullscreen = () => {
+const toggleFullscreen = async () => {
   isFullscreen.value = !isFullscreen.value
+  await nextTick()
+  scheduleFit()
 }
 
 const verifyPassword = async () => {
@@ -249,17 +309,14 @@ const renderCurrentNote = async () => {
       displayedNoteId.value = currentNote.id
       hasUnsavedChanges.value = false
       checkFormatting()
+      scheduleFit()
     }
   }
 }
 
 const createNewNote = async (isAutoInit = false, autoTitle = '') => {
   if (hasUnsavedChanges.value && !(await saveContent(displayedNoteId.value))) return
-  let title = autoTitle
-  if (!isAutoInit) {
-    title = prompt('請輸入新紀錄名稱：', '新紀錄')
-    if (!title) return
-  }
+  const title = `${timestampName()}_${isAutoInit ? autoTitle : '新紀錄'}`
 
   const { data, error } = await supabase.from('system_scratchpad').insert([
     { title: title, content: '' }
@@ -281,6 +338,7 @@ const renameNote = async () => {
   const { error } = await supabase.from('system_scratchpad').update({ title, updated_at: new Date().toISOString() }).eq('id', note.id)
   if (error) return alert(`改名失敗：${error.message}`)
   note.title = title
+  scheduleFit()
 }
 
 const deleteNote = async () => {
@@ -297,15 +355,23 @@ const saveContent = async (noteId = currentNoteId.value) => {
   if (!noteId) return false
   isSaving.value = true
   const html = editorRef.value?.innerHTML || ''
+  const savedAt = new Date()
+  const title = `${timestampName(savedAt)}_${noteLabel(notesList.value.find(n => n.id === noteId)?.title)}`
   const { error } = await supabase.from('system_scratchpad').update({ 
     content: html,
-    updated_at: new Date().toISOString()
+    title,
+    updated_at: savedAt.toISOString()
   }).eq('id', noteId)
   
   if (!error) {
-    lastUpdated.value = new Date().toLocaleString()
+    lastUpdated.value = savedAt.toLocaleString()
     const noteIndex = notesList.value.findIndex(n => n.id === noteId)
-    if (noteIndex !== -1) notesList.value[noteIndex].content = html
+    if (noteIndex !== -1) {
+      notesList.value[noteIndex].content = html
+      notesList.value[noteIndex].title = title
+      notesList.value[noteIndex].updated_at = savedAt.toISOString()
+      notesList.value.sort((first, second) => new Date(second.updated_at) - new Date(first.updated_at))
+    }
     hasUnsavedChanges.value = false
   } else {
     alert(`儲存失敗：${error.message}`)
@@ -317,6 +383,7 @@ const saveContent = async (noteId = currentNoteId.value) => {
 const onInput = () => {
   hasUnsavedChanges.value = true
   checkFormatting()
+  scheduleFit()
 }
 </script>
 
