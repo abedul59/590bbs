@@ -108,7 +108,7 @@
 
         <div v-if="editingPost?.id !== item.id" class="mt-5 flex flex-wrap gap-2">
           <a :href="item.url" target="_blank" :class="[themeObj.bg, themeObj.hover, 'text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors']">
-            {{ getPresentationLink(item.links) ? '開啟站內簡報 ▶' : '前往主連結 🚀' }}
+            {{ isGooglePresentationUrl(item.url) ? '開啟 Google 簡報 ▶' : getPresentationLink(item.links) ? '開啟站內簡報 ▶' : '前往主連結 🚀' }}
           </a>
           <a 
             v-for="(link, index) in getVisibleBulletinLinks(item)"
@@ -179,6 +179,7 @@ import { themeConfig } from '@/utils/theme'
 import { getTodayPassword } from '@/utils/auth'
 import { getVisibleBulletinLinks, isBulletinHidden } from '@/utils/bulletinVisibility'
 import { getPresentationLink, keepPresentationLink } from '@/utils/localPresentation'
+import { isGooglePresentationUrl } from '@/utils/googlePresentation'
 import { isGradeCategory, getBulletinGrade, setBulletinGrade } from '@/utils/bulletinGrade'
 
 const supabase = useSupabaseClient()

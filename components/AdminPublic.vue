@@ -102,15 +102,12 @@
             <textarea v-model="newPost.description" placeholder="簡單描述一下..." :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none rows-2', themeObj.ring]"></textarea>
           </div>
           
-          <div>
-            <label class="block text-sm text-gray-600 mb-1">主要網址（不建立站內簡報時必填）</label>
-            <input v-model="newPost.url" type="url" :disabled="createLocalSlides" :placeholder="createLocalSlides ? '發布後自動填入站內簡報網址' : 'https://...'" :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none disabled:bg-gray-100 disabled:text-gray-400', themeObj.ring]">
-          </div>
+          <PresentationPicker v-model="presentationMode" />
 
-          <label class="flex cursor-pointer gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-            <input v-model="createLocalSlides" type="checkbox" class="mt-0.5 h-4 w-4">
-            <span><strong>建立站內簡報</strong><br><span class="font-normal">投影片與圖片存在本站資料庫；公告主連結會開啟簡報。</span></span>
-          </label>
+          <div>
+            <label class="block text-sm text-gray-600 mb-1">主要網址{{ presentationMode === 'local' ? '（自動填入）' : '（必填）' }}</label>
+            <input v-model="newPost.url" type="url" :disabled="presentationMode === 'local'" :placeholder="presentationMode === 'local' ? '發布後自動填入站內簡報網址' : presentationMode === 'google' ? 'https://docs.google.com/presentation/d/...' : 'https://...'" :class="['border border-gray-300 p-2 w-full rounded focus:ring-2 focus:border-transparent focus:outline-none disabled:bg-gray-100 disabled:text-gray-400', themeObj.ring]">
+          </div>
 
           <div class="bg-white p-3 rounded border border-gray-200">
             <div class="flex justify-between items-center mb-2">
@@ -233,6 +230,7 @@ import { ref, computed, onMounted } from 'vue'
 import { themeConfig } from '@/utils/theme'
 import { getVisibleBulletinLinks, isBulletinHidden, setBulletinHidden } from '@/utils/bulletinVisibility'
 import { getPresentationLink, keepPresentationLink, newPresentationLink } from '@/utils/localPresentation'
+import { isGooglePresentationUrl } from '@/utils/googlePresentation'
 import { isGradeCategory, getBulletinGrade, setBulletinGrade } from '@/utils/bulletinGrade'
 
 const props = defineProps({
@@ -354,7 +352,7 @@ const editingPost = ref(null)
 const editingPostGrade = ref('')
 const selectedPostIds = ref([])
 const bulkSaving = ref(false)
-const createLocalSlides = ref(true)
+const presentationMode = ref('local')
 const savingPost = ref(false)
 const createdPresentationUrl = ref('')
 
@@ -407,7 +405,8 @@ const clearSelectedFlags = async (flag) => {
 }
 
 const addPost = async () => {
-  if (!newPost.value.title || (!createLocalSlides.value && !newPost.value.url)) return alert('標題必填；若不建立站內簡報，主要網址也必填！')
+  if (!newPost.value.title || (presentationMode.value !== 'local' && !newPost.value.url)) return alert('標題必填；若不建立站內簡報，主要網址也必填！')
+  if (presentationMode.value === 'google' && !isGooglePresentationUrl(newPost.value.url)) return alert('Google 簡報網址不正確，請貼上 https://docs.google.com/presentation/d/ 開頭的網址。')
   if (!newPost.value.category) return alert('請選擇前台分類！')
   savingPost.value = true
   createdPresentationUrl.value = ''
@@ -415,7 +414,7 @@ const addPost = async () => {
   let presentationId = ''
   let presentationUrl = ''
   try {
-    if (createLocalSlides.value) {
+    if (presentationMode.value === 'local') {
       const presentation = await $fetch('/api/slides', { method: 'POST', headers: { 'x-admin-password': props.adminPassword }, body: { title: newPost.value.title } })
       presentationId = presentation.id
       presentationUrl = presentation.editUrl
