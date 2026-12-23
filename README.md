@@ -14,6 +14,8 @@ cron-job.org 應每小時呼叫 `https://590bbs.vercel.app/api/cron-render`。�
 
 首頁快速新增與後台公告管理可在發布公告時建立站內簡報。公告主連結開啟 `/slides/<簡報 ID>`；投影片與上傳的小型圖片存進 Supabase `local_presentations` 資料表，公告只保存簡報識別連結，避免首頁下載所有圖片。刪除公告時，網站會清理對應簡報；原本已建立的 Google 簡報仍可透過原公告網址開啟。
 
+新增公告時可選擇「站內簡報」、「Google 簡報」或「不使用簡報」。Google 簡報由使用者在自己的 Google 帳號開新簡報、設定共用權限，再把網址貼到主要網址；網站不呼叫 Google API，因此不需要 OAuth 或 Vercel 設定。刪除公告不會刪除 Google 簡報。
+
 首次啟用請在 Supabase SQL Editor 執行 `supabase/migrations/202612030001_create_local_presentations.sql`。此資料表只允許公開讀取；建立、儲存、刪除由站內 API 驗證管理員密碼後，使用伺服器專用的 Supabase key 執行。在 Vercel Preview 與 Production 設定 `SUPABASE_SECRET_KEY`（Supabase 專案的 Secret Key），重新部署後即可先在 Preview 驗證、再發布正式站；請勿將此 key 放進 `NUXT_PUBLIC_*` 變數或前端程式。
 
 觀看者可播放簡報。編輯者使用網站管理員密碼進入編輯模式，可新增、複製、排序與刪除投影片，加入文字或 PNG／JPEG／WebP 圖片、拖曳位置及調整樣式；點選畫布中的文字框即可直接輸入，文字框左上角的圖示可拖曳移動。文字工具列可切換項目符號或編號清單，按 Enter 會接續清單，空白項目再按 Enter 則結束清單；圖片也可在編輯模式下直接複製貼上，較大的截圖會自動壓縮。修改會自動存回資料庫。單張圖片限制約 1 MB，整份簡報資料限制 2.5 MB，以免超過資料庫及 API 的請求大小限制。
